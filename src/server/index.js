@@ -6,6 +6,8 @@ import { WebSocketServer } from 'ws';
 import { loadOrCreateCert } from './cert.js';
 import { attachGameServer } from './game-server.js';
 import { getLanAddresses } from './network.js';
+import { qrSvg as makeQrSvg } from './qr.js';
+import { getWifiName } from './wifi.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -14,7 +16,11 @@ const MOBILE = /iPhone|iPad|Android|Mobile/i;
 
 const lanAddresses = getLanAddresses();
 const hostIp = process.env.HOST_IP || lanAddresses[0] || 'localhost';
-const playUrl = `https://${hostIp}:${PORT}/play`;
+const lanAddress = `${hostIp}:${PORT}`; // what players type by hand
+
+// What the lobby shows: the QR code points at the controller page.
+const joinUrl = `https://${lanAddress}/play`;
+const join = { joinUrl, typeAddress: lanAddress, qrSvg: makeQrSvg(joinUrl) };
 
 const app = express();
 app.get('/', (req, res) => {
@@ -23,9 +29,13 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(PUBLIC, 'host', 'index.html'));
 });
 app.get('/play', (_req, res) => res.sendFile(path.join(PUBLIC, 'controller', 'index.html')));
-app.get('/api/info', (_req, res) => res.json({ playUrl }));
+app.get('/api/info', async (_req, res) => {
+  res.json({ ...join, wifi: await getWifiName() });
+});
 app.use(express.static(PUBLIC));
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules', 'three')));
+// self-hosted fonts: the game must work without internet (school Wi-Fi, phone hotspot)
+app.use('/vendor/fonts', express.static(path.join(ROOT, 'node_modules', '@fontsource')));
 
 const certHosts = [...new Set(['localhost', '127.0.0.1', hostIp, ...lanAddresses])];
 const { key, cert } = loadOrCreateCert(path.join(ROOT, 'certs'), certHosts);
@@ -44,7 +54,7 @@ server.on('error', (error) => {
 server.listen(PORT, () => {
   console.log('\n  GYROCADE server running\n');
   console.log(`  Host screen:  https://localhost:${PORT}`);
-  console.log(`  Phone:        ${playUrl}`);
+  console.log(`  Controllers:  scan the QR code or type ${lanAddress}`);
   if (lanAddresses.length > 1) console.log(`  Other IPs:    ${lanAddresses.slice(1).join(', ')}  (set HOST_IP to switch)`);
   console.log('\n  The certificate is self-signed: accept the browser warning once on each device.\n');
 });
