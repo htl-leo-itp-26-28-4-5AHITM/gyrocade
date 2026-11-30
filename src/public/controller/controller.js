@@ -244,6 +244,7 @@ function connect(name) {
         writeToken(msg.token);
         document.documentElement.style.setProperty('--player', msg.color);
         els.playerName.textContent = msg.name;
+        els.dot.textContent = [...msg.name.trim()][0]?.toUpperCase() ?? '?'; // the initial on the ball, as on the big screen
         setHostStatus(msg.hostConnected);
         break;
       case MSG.HOST_STATUS:
