@@ -518,6 +518,283 @@ kbd {
   font-size: 34px;
 }
 
+/* --- Game HUD (used by the Knockout Arena) ----------------------------------------- */
+
+.race-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Standings / scores: a column of strips, each with the player's ball and a colored edge */
+.race-standings,
+.race-results ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.race-standings {
+  position: absolute;
+  top: 18px;
+  right: 24px;
+  width: 260px;
+}
+
+.race-standings li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 12px 0 0;
+  border-radius: 6px;
+  background: linear-gradient(90deg, rgba(7, 5, 26, 0.85), rgba(7, 5, 26, 0.6));
+  border-left: 4px solid var(--color);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.race-standings .pos,
+.race-results .pos {
+  width: 2.6em;
+  font-family: var(--font-display);
+  font-size: 14px;
+  text-align: center;
+  color: var(--fg);
+}
+
+.race-standings li:first-child .pos {
+  color: var(--amber);
+}
+
+.race-standings .avatar {
+  --size: 24px;
+}
+
+.race-results .avatar {
+  --size: 30px;
+}
+
+.race-standings .name,
+.race-results .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.race-standings .time,
+.race-results .time {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.race-center {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.race-announce {
+  --glow: var(--magenta);
+  max-width: 80%;
+  font-family: var(--font-display);
+  font-size: 150px;
+  line-height: 1;
+  text-align: center;
+  color: #fff;
+  text-shadow:
+    0 0 24px var(--glow),
+    0 0 64px var(--glow);
+  animation: announce 1s ease-out forwards;
+}
+
+.race-announce.small {
+  font-size: 52px;
+  animation-duration: 2.5s;
+}
+
+.race-announce.go {
+  --glow: var(--go);
+  font-size: 190px;
+}
+
+@keyframes announce {
+  0% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  15% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.9);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .race-announce,
+  .slot.joined,
+  .ko-feed li {
+    animation-name: fade;
+  }
+  @keyframes fade {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0.999;
+    }
+  }
+}
+
+/* Results: a centred board, title in the display face */
+.race-results {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 420px;
+  max-width: min(560px, 90%);
+  padding: 26px 30px 22px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.race-results[hidden] {
+  display: none;
+}
+
+.race-results h2 {
+  margin: 0 0 18px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 34px;
+  line-height: 1.1;
+  color: var(--magenta);
+  text-shadow: 0 0 16px rgba(255, 43, 214, 0.5);
+}
+
+.race-results ol {
+  gap: 6px;
+}
+
+.race-results li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 44px;
+  padding-right: 14px;
+  border-radius: 8px;
+  background: var(--night-2);
+  border-left: 5px solid var(--color);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.race-results li:first-child {
+  background: linear-gradient(90deg, rgba(255, 178, 46, 0.18), var(--night-2) 70%);
+}
+
+.race-results li:first-child .pos {
+  color: var(--amber);
+}
+
+/* fixed, right-aligned columns: gains and totals line up from row to row */
+.race-results .gain {
+  width: 2.4em;
+  text-align: right;
+  color: var(--go);
+  font-weight: 800;
+}
+
+.race-results .time {
+  min-width: 4.4em;
+  text-align: right;
+}
+
+.race-results h2 {
+  text-wrap: balance;
+}
+
+.race-results .keys {
+  margin-top: 16px;
+  font-size: 16px;
+}
+
+.race-results .keys[hidden] {
+  display: none;
+}
+
+/* --- Knockout Arena HUD (on top of the shared HUD styles) ----------------------- */
+
+.ko-round {
+  position: absolute;
+  top: 18px;
+  left: 24px;
+  font-family: var(--font-display);
+  font-size: 30px;
+  line-height: 1;
+  color: var(--fg);
+  text-shadow: 0 0 16px rgba(255, 43, 214, 0.7);
+}
+
+.race-standings li.out {
+  opacity: 0.4;
+}
+
+.ko-feed {
+  position: absolute;
+  left: 24px;
+  bottom: 26px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ko-feed li {
+  padding: 7px 14px;
+  border-left: 4px solid var(--color);
+  border-radius: 6px;
+  background: rgba(7, 5, 26, 0.82);
+  font-size: 21px;
+  font-weight: 700;
+  animation: ko-feed 4s ease-out forwards;
+}
+
+@keyframes ko-feed {
+  0% {
+    transform: translateX(-20px);
+    opacity: 0;
+  }
+  8%,
+  80% {
+    transform: none;
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 .banner {
   position: fixed;
   top: 16px;
