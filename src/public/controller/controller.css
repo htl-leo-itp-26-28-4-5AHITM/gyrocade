@@ -319,6 +319,66 @@ header {
   text-align: left;
 }
 
+/* The play screen is a frame that controller.js sizes and, with rotation lock on, rotates
+   so it is upright for the way the device is actually held. */
+#play-screen {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: var(--frame-width, 100vw);
+  height: var(--frame-height, 100vh);
+  min-height: 0;
+  transform: translate(-50%, -50%) rotate(var(--frame-rotation, 0deg));
+  container-type: size;
+}
+
+#play-screen[hidden] {
+  display: none;
+}
+
+/* Shown while the device is held upright: the controller is meant to be held sideways. */
+.rotate-hint {
+  display: none;
+}
+
+#play-screen.held-portrait .rotate-hint {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  background: var(--night);
+  font-size: 24px;
+  font-weight: 700;
+  padding: 16px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.rotate-hint::before {
+  content: '';
+  width: 60px;
+  height: 100px;
+  border: 3px solid var(--player);
+  border-radius: 12px;
+  box-shadow: 0 0 14px var(--player);
+  animation: turn 2s ease-in-out infinite;
+}
+
+@keyframes turn {
+  0%,
+  20% {
+    transform: rotate(0deg);
+  }
+  60%,
+  100% {
+    transform: rotate(-90deg);
+  }
+}
+
 /* --- Actions: READY, DASH, recalibrate ---------------------------------------------- */
 
 .actions {
@@ -342,4 +402,90 @@ header {
 #calibrate:active {
   background: var(--night-2);
   color: var(--fg);
+}
+
+/* --- Landscape layout --------------------------------------------------------
+   The controller is held sideways, so the screen HEIGHT is what's scarce (320 px on an
+   iPhone SE with Safari's bar, 820 px on an iPad). Everything scales with the play screen's
+   height (cqh = 1% of it, #play-screen is a size container): pad on the left as big as the
+   height allows, one left-aligned column with name, hints and buttons on the right. */
+
+#play-screen.landscape:not([hidden]) {
+  display: grid;
+  grid-template-columns: auto minmax(180px, 320px);
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    'pad header'
+    'pad info'
+    'pad actions';
+  align-content: center;
+  align-items: center;
+  justify-content: center;
+  column-gap: clamp(16px, 6cqw, 56px);
+  row-gap: clamp(6px, 2.5cqh, 20px);
+  padding: clamp(8px, 4cqh, 32px) max(16px, env(safe-area-inset-right)) clamp(8px, 4cqh, 32px)
+    max(16px, env(safe-area-inset-left));
+}
+
+#play-screen.landscape header {
+  grid-area: header;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: none;
+}
+
+#play-screen.landscape .player-name {
+  max-width: 100%;
+  font-size: clamp(20px, 7.5cqh, 34px);
+}
+
+#play-screen.landscape .status {
+  font-size: clamp(13px, 3.8cqh, 16px);
+}
+
+#play-screen.landscape .pad {
+  grid-area: pad;
+  width: min(75vh, 340px);
+  width: min(86cqh, 52cqw, 560px);
+}
+
+#play-screen.landscape .info {
+  grid-area: info;
+  align-self: center;
+  gap: clamp(2px, 1.5cqh, 8px);
+  max-width: none;
+  text-align: left;
+}
+
+#play-screen.landscape .phase-hint {
+  font-size: clamp(15px, 5.2cqh, 22px);
+  line-height: 1.25;
+}
+
+#play-screen.landscape .hint {
+  max-width: none;
+  font-size: clamp(13px, 4cqh, 17px);
+  text-align: left;
+}
+
+#play-screen.landscape .actions {
+  grid-area: actions;
+  flex-direction: column;
+  align-items: stretch;
+  gap: clamp(6px, 2.4cqh, 12px);
+}
+
+#play-screen.landscape #calibrate {
+  min-height: 44px;
+  padding: clamp(5px, 1.8cqh, 10px) 12px;
+  font-size: clamp(14px, 3.8cqh, 16px);
+  border-radius: clamp(8px, 2.5cqh, 12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rotate-hint::before {
+    animation: none;
+    transform: rotate(-90deg);
+  }
 }

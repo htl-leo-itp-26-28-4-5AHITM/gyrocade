@@ -6,6 +6,9 @@ const MAX_TILT_DEG = 25; // tilting this far = full speed
 const DEADZONE = 0.05;
 const SMOOTHING_MS = 40; // low-pass time constant against sensor jitter
 const CALIBRATION_MS = 400; // the neutral position is averaged over this long
+const FLAT_THRESHOLD = 0.4; // tilted less than ~24° from flat: too flat to change the grip
+const FIRST_GRIP_THRESHOLD = 0.25; // ~15°: enough to pick the first grip (iPads are held flat-ish)
+const TURN_CONFIRM_MS = 500; // a new grip must hold this long before the axes switch
 const RECONNECT_MS = 1500;
 const SENSOR_WAIT_MS = 1500; // no orientation reading by then: the device has no usable sensor
 const NAME_KEY = 'gyrocade:name';
@@ -38,6 +41,10 @@ const state = {
   smoothedAt: null, // timestamp of the last reading, null = start smoothing fresh
   neutral: null, // { pitch, roll }, null while (re)calibrating
   calibration: null, // { until, pitch, roll, count } while averaging the neutral position
+  grip: null, // how the device is held: 0/90/180/270 like SCREEN_AXES, null = not known yet
+  gripCandidate: null,
+  gripSince: 0,
+  turnedSince: false, // the other axis was clearly up since the grip was set (device turned in-plane)
   rotation: 0, // degrees the play screen is turned by us (rotation lock)
   ws: null,
   player: null,
@@ -70,6 +77,7 @@ els.joinForm.addEventListener('submit', async (event) => {
   els.joinScreen.hidden = true;
   els.joinError.hidden = true;
   els.playScreen.hidden = false;
+  applyLayout();
   document.body.classList.add('playing');
   requestWakeLock();
   state.fatal = false;
@@ -120,8 +128,9 @@ function screenAngle() {
   return ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
 }
 
-// Tilt is measured as how far the right edge and the top edge dip below / rise above the
-// horizon, which works at any holding angle.
+// The axes follow how the device is held (from gravity), not how the screen is rotated, so
+// steering stays correct with rotation lock on. Tilt is measured as how far the right edge and
+// the top edge dip below / rise above the horizon, which works at any holding angle.
 function onOrientation(event) {
   if (event.beta === null || event.gamma === null) return; // desktop browsers without a sensor
   const now = event.timeStamp || performance.now();
@@ -135,7 +144,16 @@ function onOrientation(event) {
   const upX = -Math.sin(gamma) * Math.cos(beta);
   const upY = Math.sin(beta);
 
-  const axes = SCREEN_AXES[screenAngle()];
+  if (updateGrip(upX, upY, now)) {
+    // a new grip changes which way is "neutral"
+    state.smoothedAt = null;
+    recalibrate();
+    applyLayout();
+  } else if (firstReading) {
+    applyLayout();
+  }
+
+  const axes = SCREEN_AXES[gripAngle()];
   const roll = -Math.asin(clampUnit(axes.right[0] * upX + axes.right[1] * upY)) / DEG;
   const pitch = Math.asin(clampUnit(axes.up[0] * upX + axes.up[1] * upY)) / DEG;
   const k = state.smoothedAt === null ? 1 : 1 - Math.exp(-Math.max(0, now - state.smoothedAt) / SMOOTHING_MS);
@@ -154,6 +172,60 @@ function onOrientation(event) {
   }
   renderDot();
 }
+
+// Works out from gravity which way the device is held. Returns true when that changed.
+// Lying flat tells nothing, and a new grip has to be clear and steady before it counts,
+// so steering hard never flips the axes.
+// Gravity alone can't tell "turned around" from "tilted forward past flat" (both make the top
+// edge point down). So a switch to the opposite grip (90 <-> 270, 0 <-> 180) only counts if the
+// device was clearly held the other way round in between, i.e. really turned in its own plane.
+// Otherwise pushing an iPad far forward in a race would reverse the controls.
+function updateGrip(upX, upY, now) {
+  const ax = Math.abs(upX);
+  const ay = Math.abs(upY);
+  const planar = Math.hypot(upX, upY);
+  if (planar < (state.grip === null ? FIRST_GRIP_THRESHOLD : FLAT_THRESHOLD)) return false;
+  const angle = ax > ay ? (upX > 0 ? 90 : 270) : upY > 0 ? 0 : 180;
+  if (state.grip === null) {
+    setGrip(angle);
+    return true;
+  }
+  const clear = Math.max(ax, ay) >= Math.min(ax, ay) * 1.5;
+  if (clear && angle % 180 !== state.grip % 180) state.turnedSince = true;
+  const opposite = Math.abs(angle - state.grip) === 180;
+  if (angle === state.grip || !clear || (opposite && !state.turnedSince)) {
+    state.gripCandidate = null;
+    return false;
+  }
+  if (state.gripCandidate !== angle) {
+    state.gripCandidate = angle;
+    state.gripSince = now;
+    return false;
+  }
+  if (now - state.gripSince < TURN_CONFIRM_MS) return false;
+  setGrip(angle);
+  return true;
+}
+
+function setGrip(angle) {
+  state.grip = angle;
+  state.gripCandidate = null;
+  state.turnedSince = false;
+}
+
+// The OS turned the screen to the opposite side (rotation lock off): it measured the turn with
+// its own sensors, so follow it even if the device is held too flat for us to see the turn.
+function onScreenTurn() {
+  const screenRotation = screenAngle();
+  if (state.grip !== null && Math.abs(screenRotation - state.grip) === 180) {
+    setGrip(screenRotation);
+    state.smoothedAt = null;
+    recalibrate();
+  }
+  applyLayout();
+}
+
+const gripAngle = () => state.grip ?? screenAngle();
 
 function recalibrate() {
   state.neutral = null;
@@ -180,6 +252,44 @@ function shape(v) {
   const magnitude = Math.max(0, (Math.abs(clamped) - DEADZONE) / (1 - DEADZONE));
   return Math.sign(clamped) * magnitude;
 }
+
+// --- Layout -------------------------------------------------------------------
+
+// iOS reports screen.width/height in portrait whatever the rotation, and iPads claim to be Macs.
+function isIOS() {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+}
+
+// True for phones and iPads, false for tablets whose "upright" is landscape.
+function naturalPortrait() {
+  if (isIOS()) return true;
+  return (screenAngle() % 180 === 0) === screen.height >= screen.width;
+}
+
+// Sizes the play screen to the window and, when rotation lock keeps the screen portrait while
+// the device is held sideways (or the other way round), turns it upright for the player.
+// Only done across portrait/landscape, where the direction comes from gravity, not the browser.
+function applyLayout() {
+  const screenRotation = screenAngle();
+  const grip = state.hasGyro ? gripAngle() : screenRotation;
+  state.rotation = grip % 180 !== screenRotation % 180 ? (grip - screenRotation + 360) % 360 : 0;
+  const turned = state.rotation % 180 !== 0;
+  const width = turned ? window.innerHeight : window.innerWidth;
+  const height = turned ? window.innerWidth : window.innerHeight;
+
+  const frame = els.playScreen;
+  frame.style.setProperty('--frame-width', `${width}px`);
+  frame.style.setProperty('--frame-height', `${height}px`);
+  frame.style.setProperty('--frame-rotation', `${state.rotation}deg`);
+  frame.classList.toggle('landscape', width > height);
+  frame.classList.toggle('held-portrait', state.hasGyro && (grip % 180 === 0) === naturalPortrait());
+  renderDot();
+}
+
+window.addEventListener('resize', applyLayout);
+screen.orientation?.addEventListener('change', onScreenTurn);
+window.addEventListener('orientationchange', onScreenTurn);
 
 // --- Touch fallback: drag on the pad (handy for testing on a laptop) -----------
 
