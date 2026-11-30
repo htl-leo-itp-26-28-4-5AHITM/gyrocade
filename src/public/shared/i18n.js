@@ -220,4 +220,19 @@ export function translatePage(root = document) {
   for (const el of root.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = t(el.dataset.i18nPlaceholder);
 }
 
+// Wires up an EN/DE segmented switch: <div class="lang-switch"><button data-lang="en">…
+export function bindLanguageSwitch(container) {
+  const render = () => {
+    for (const button of container.querySelectorAll('[data-lang]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.lang === current));
+    }
+  };
+  container.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-lang]');
+    if (button) setLanguage(button.dataset.lang);
+  });
+  onLanguageChange(render);
+  render();
+}
+
 document.documentElement.lang = current;

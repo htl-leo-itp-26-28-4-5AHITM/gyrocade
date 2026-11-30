@@ -149,6 +149,36 @@ form button:active {
   display: none;
 }
 
+.lang-switch {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.lang-switch button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.lang-switch button[aria-pressed='true'] {
+  background: var(--cyan);
+  color: var(--night);
+}
+
+#join-screen {
+  position: relative;
+}
+
 /* --- Play screen ------------------------------------------------------------------- */
 
 header {
@@ -404,6 +434,93 @@ header {
   color: var(--fg);
 }
 
+/* Big READY toggle: outlined while not ready, solid green when ready. */
+.ready-button {
+  min-width: 200px;
+  padding: 16px 24px;
+  border: 3px solid var(--go);
+  color: var(--go);
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1;
+  box-shadow: 0 0 14px rgba(57, 255, 20, 0.25);
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    box-shadow 0.15s;
+}
+
+.ready-button:active {
+  background: rgba(57, 255, 20, 0.15);
+}
+
+.ready-button[aria-pressed='true'] {
+  background: var(--go);
+  color: var(--night);
+  box-shadow: 0 0 30px rgba(57, 255, 20, 0.65);
+}
+
+.ready-button[hidden] {
+  display: none;
+}
+
+/* DASH (games with controls: ['dash']): an arcade button with depth that presses in.
+   A dark veil slides off it over the cooldown. */
+.dash-button {
+  --depth: 6px;
+  position: relative;
+  overflow: hidden;
+  min-width: 200px;
+  padding: 20px 24px;
+  border: 3px solid var(--magenta);
+  background: linear-gradient(180deg, #4a0d42, #2a0727);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 30px;
+  line-height: 1;
+  text-shadow: 0 0 12px rgba(255, 43, 214, 0.9);
+  box-shadow:
+    0 var(--depth) 0 #8a0f74,
+    0 calc(var(--depth) + 4px) 18px rgba(255, 43, 214, 0.35);
+  margin-bottom: var(--depth); /* room for the raised edge, so it never touches the next button */
+  transform: translateY(0);
+  transition:
+    transform 0.05s,
+    box-shadow 0.05s;
+}
+
+.dash-button:active {
+  background: linear-gradient(180deg, #6a1260, #3a0a36);
+  box-shadow:
+    0 1px 0 #8a0f74,
+    0 2px 10px rgba(255, 43, 214, 0.35);
+  transform: translateY(calc(var(--depth) - 1px));
+}
+
+.dash-button.cooling::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(7, 5, 26, 0.78);
+  transform-origin: right;
+  animation: dash-cooldown var(--cooldown, 2s) linear forwards;
+}
+
+@keyframes dash-cooldown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.dash-button[hidden] {
+  display: none;
+}
+
 /* --- Landscape layout --------------------------------------------------------
    The controller is held sideways, so the screen HEIGHT is what's scarce (320 px on an
    iPhone SE with Safari's bar, 820 px on an iPad). Everything scales with the play screen's
@@ -476,6 +593,23 @@ header {
   gap: clamp(6px, 2.4cqh, 12px);
 }
 
+#play-screen.landscape .ready-button {
+  min-width: 0;
+  min-height: 44px;
+  padding: clamp(8px, 3.6cqh, 20px) 16px;
+  font-size: clamp(18px, 6.5cqh, 30px);
+  border-radius: clamp(10px, 3cqh, 14px);
+}
+
+#play-screen.landscape .dash-button {
+  --depth: clamp(3px, 1.4cqh, 6px);
+  min-width: 0;
+  min-height: 52px;
+  padding: clamp(10px, 5.5cqh, 30px) 16px;
+  font-size: clamp(20px, 8cqh, 36px);
+  border-radius: clamp(10px, 3cqh, 14px);
+}
+
 #play-screen.landscape #calibrate {
   min-height: 44px;
   padding: clamp(5px, 1.8cqh, 10px) 12px;
@@ -483,9 +617,20 @@ header {
   border-radius: clamp(8px, 2.5cqh, 12px);
 }
 
+/* very short screens (small phone + browser bars): drop the redundant tilt hint */
+@container (max-height: 340px) {
+  #play-screen.landscape .phase-hint:not(:empty) + .hint:not(.important) {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .rotate-hint::before {
     animation: none;
     transform: rotate(-90deg);
+  }
+  .ready-button,
+  .dash-button {
+    transition: none;
   }
 }

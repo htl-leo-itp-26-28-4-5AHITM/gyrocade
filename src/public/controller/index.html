@@ -12,6 +12,10 @@
   </head>
   <body>
     <main id="join-screen" class="screen">
+      <div id="lang-switch" class="lang-switch" role="group" aria-label="Language / Sprache">
+        <button type="button" data-lang="en">EN</button>
+        <button type="button" data-lang="de">DE</button>
+      </div>
       <h1 class="logo">GYRO<span>CADE</span></h1>
       <form id="join-form">
         <label for="name" data-i18n="ctrl.name">Your name</label>
@@ -31,9 +35,12 @@
         <div id="dot" class="dot" aria-hidden="true"></div>
       </div>
       <div class="info">
+        <p id="phase-hint" class="phase-hint"></p>
         <p id="motion-hint" class="hint" data-i18n="ctrl.tilt">Tilt your device to move.</p>
       </div>
       <div class="actions">
+        <button id="ready" class="ready-button" type="button" aria-pressed="false" hidden></button>
+        <button id="dash" class="dash-button" type="button" data-i18n="ctrl.dash" hidden>Dash</button>
         <button id="calibrate" type="button" data-i18n="ctrl.recalibrate">Recalibrate</button>
       </div>
 

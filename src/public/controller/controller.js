@@ -1,6 +1,6 @@
 import { detectDevice } from '/shared/device.js';
-import { setOwnDevice, t } from '/shared/i18n.js';
-import { MAX_PLAYERS, MSG } from '/shared/protocol.js';
+import { bindLanguageSwitch, onLanguageChange, setOwnDevice, t } from '/shared/i18n.js';
+import { DASH_COOLDOWN_SECONDS, MAX_PLAYERS, MSG, PHASE } from '/shared/protocol.js';
 
 const MAX_TILT_DEG = 25; // tilting this far = full speed
 const DEADZONE = 0.05;
@@ -27,7 +27,10 @@ const els = {
   pad: $('pad'),
   dot: $('dot'),
   motionHint: $('motion-hint'),
+  phaseHint: $('phase-hint'),
   calibrate: $('calibrate'),
+  ready: $('ready'),
+  dash: $('dash'),
 };
 
 const state = {
@@ -52,12 +55,21 @@ const state = {
   sendLoopRunning: false,
   wakeLock: null,
   status: null, // [state, i18n key] of the connection status, re-rendered on language change
+  phase: { phase: PHASE.LOBBY }, // last phase message from the host
+  phaseEndsAt: 0, // when the countdown of the current phase ends (performance.now())
+  ready: false,
+  dashReadyAt: 0, // performance.now() when DASH can be tapped again
 };
 
 const DEVICE = detectDevice();
 
 els.name.value = readName();
 setOwnDevice(DEVICE); // also translates the page
+bindLanguageSwitch($('lang-switch'));
+onLanguageChange(() => {
+  renderStatus();
+  renderPhase();
+});
 
 els.joinForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -360,6 +372,9 @@ function connect(name) {
       case MSG.HOST_STATUS:
         setHostStatus(msg.connected);
         break;
+      case MSG.PHASE:
+        onPhase(msg);
+        break;
       case MSG.ERROR:
         leaveGame(msg.code === 'lobby-full' ? t('ctrl.lobbyFull', { max: MAX_PLAYERS }) : t('ctrl.joinFailed'));
         break;
@@ -411,6 +426,71 @@ function renderStatus() {
   els.status.dataset.state = stateName;
   els.status.textContent = t(key);
 }
+
+function send(msg) {
+  if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
+}
+
+// --- Lobby flow: ready-up (run by the host, shown here) ----------------------
+
+function onPhase(msg) {
+  const previous = state.phase.phase;
+  state.phase = msg;
+  state.phaseEndsAt = typeof msg.seconds === 'number' ? performance.now() + msg.seconds * 1000 : 0;
+
+  if (msg.phase === PHASE.LOBBY || msg.phase === PHASE.COUNTDOWN) {
+    // back from a game: everyone starts un-ready
+    if (previous === PHASE.GAME) state.ready = false;
+    send({ type: MSG.READY, ready: state.ready }); // also restores the state after a reconnect
+  }
+  renderPhase();
+}
+
+function renderPhase() {
+  const { phase } = state.phase;
+  const inLobby = phase === PHASE.LOBBY || phase === PHASE.COUNTDOWN;
+
+  els.ready.hidden = !inLobby;
+  els.ready.setAttribute('aria-pressed', String(state.ready));
+  els.ready.textContent = t(state.ready ? 'ctrl.readyDone' : 'ctrl.ready');
+
+  if (phase === PHASE.LOBBY) els.phaseHint.textContent = t(state.ready ? 'ctrl.readyWaiting' : 'ctrl.readyHint');
+  else if (phase === PHASE.COUNTDOWN) els.phaseHint.textContent = t('ctrl.countdown', { seconds: secondsLeft() });
+  else if (phase === PHASE.GAME) els.phaseHint.textContent = t('ctrl.inGame');
+  else els.phaseHint.textContent = '';
+
+  // games that use DASH say so in their phase message
+  els.dash.hidden = !(phase === PHASE.GAME && state.phase.controls?.includes('dash'));
+}
+
+const secondsLeft = () => Math.max(0, Math.ceil((state.phaseEndsAt - performance.now()) / 1000));
+
+els.ready.addEventListener('click', () => {
+  state.ready = !state.ready;
+  send({ type: MSG.READY, ready: state.ready });
+  navigator.vibrate?.(30);
+  renderPhase();
+});
+
+// pointerdown, not click: a dash has to fire the moment the thumb lands.
+els.dash.addEventListener('pointerdown', (event) => {
+  event.preventDefault();
+  const now = performance.now();
+  if (now < state.dashReadyAt) return;
+  state.dashReadyAt = now + DASH_COOLDOWN_SECONDS * 1000;
+  send({ type: MSG.DASH });
+  navigator.vibrate?.(40);
+  // the button drains and refills over the cooldown (see .dash-button.cooling)
+  els.dash.style.setProperty('--cooldown', `${DASH_COOLDOWN_SECONDS}s`);
+  els.dash.classList.remove('cooling');
+  void els.dash.offsetWidth; // restart the animation
+  els.dash.classList.add('cooling');
+});
+
+// The countdown ticks locally between phase messages.
+setInterval(() => {
+  if (state.phase.phase === PHASE.COUNTDOWN) els.phaseHint.textContent = t('ctrl.countdown', { seconds: secondsLeft() });
+}, 250);
 
 // --- Misc ---------------------------------------------------------------------
 
