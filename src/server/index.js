@@ -1,4 +1,6 @@
+import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -16,7 +18,7 @@ const MOBILE = /iPhone|iPad|Android|Mobile/i;
 
 const lanAddresses = getLanAddresses();
 const hostIp = process.env.HOST_IP || lanAddresses[0] || 'localhost';
-const lanAddress = `${hostIp}:${PORT}`; // what players type by hand
+const lanAddress = `${hostIp}:${PORT}`; // what players type by hand: http + / are handled below
 
 // What the lobby shows: the QR code points at the controller page.
 const joinUrl = `https://${lanAddress}/play`;
@@ -39,8 +41,32 @@ app.use('/vendor/fonts', express.static(path.join(ROOT, 'node_modules', '@fontso
 
 const certHosts = [...new Set(['localhost', '127.0.0.1', hostIp, ...lanAddresses])];
 const { key, cert } = loadOrCreateCert(path.join(ROOT, 'certs'), certHosts);
-const server = https.createServer({ key, cert }, app);
-attachGameServer(new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 }));
+const httpsServer = https.createServer({ key, cert }, app);
+attachGameServer(new WebSocketServer({ server: httpsServer, path: '/ws', maxPayload: 16 * 1024 }));
+
+// Browsers default to http:// when an address is typed by hand. Both protocols share one port:
+// a TLS connection starts with byte 0x16, anything else gets redirected to https.
+// Only a plain host[:port] is echoed back, anything odd in the Host header falls back to our address.
+const SAFE_HOST = /^[\w.-]+(:\d{1,5})?$|^\[[\da-f:.]+\](:\d{1,5})?$/i;
+const redirectServer = http.createServer((req, res) => {
+  const target = SAFE_HOST.test(req.headers.host ?? '') ? req.headers.host : lanAddress;
+  res.writeHead(301, { Location: `https://${target}${req.url}` });
+  res.end();
+});
+
+const server = net.createServer((socket) => {
+  const idle = () => socket.destroy(); // connections that never send anything
+  socket.setTimeout(10_000, idle);
+  socket.once('data', (chunk) => {
+    socket.setTimeout(0); // from here on the HTTP(S) server handles timeouts
+    socket.off('timeout', idle);
+    socket.pause();
+    socket.unshift(chunk);
+    (chunk[0] === 0x16 ? httpsServer : redirectServer).emit('connection', socket);
+    process.nextTick(() => socket.resume());
+  });
+  socket.on('error', () => {}); // clients vanishing mid-handshake are not our problem
+});
 
 server.on('error', (error) => {
   if (error.code === 'EADDRINUSE') {
