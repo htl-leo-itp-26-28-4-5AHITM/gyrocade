@@ -23,6 +23,46 @@
   <body>
     <div id="stage" class="stage"></div>
 
+    <aside id="lobby" class="lobby">
+      <header class="lobby-header">
+        <h1 class="logo">GYRO<span>CADE</span></h1>
+        <div id="lang-switch" class="lang-switch" role="group" aria-label="Language / Sprache">
+          <button type="button" data-lang="en">EN</button>
+          <button type="button" data-lang="de">DE</button>
+        </div>
+      </header>
+
+      <section id="join-card" class="join-card">
+        <h2 class="join-title" data-i18n="lobby.joinTitle"></h2>
+        <div id="qr" class="qr"></div>
+        <p class="or" data-i18n="lobby.orType"></p>
+        <p id="join-url" class="join-url"></p>
+        <p class="wifi">
+          <svg class="icon-wifi" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0" />
+            <circle cx="12" cy="19.5" r="1.5" />
+          </svg>
+          <span id="wifi"></span>
+        </p>
+        <ol class="steps">
+          <li data-i18n="lobby.step1"></li>
+          <li data-i18n="lobby.step2"></li>
+          <li data-i18n="lobby.step3"></li>
+        </ol>
+      </section>
+
+      <p class="keys" data-i18n-html="lobby.keys"></p>
+    </aside>
+
+    <!-- Q: huge QR code for players far from the screen -->
+    <div id="qr-overlay" class="qr-overlay" hidden>
+      <div class="qr-overlay-card">
+        <div id="qr-big" class="qr"></div>
+        <p id="join-url-big" class="join-url"></p>
+        <p class="or" data-i18n="lobby.qrHint"></p>
+      </div>
+    </div>
+
     <div id="banner" class="banner" data-i18n="host.connecting">Connecting to server…</div>
   </body>
 </html>

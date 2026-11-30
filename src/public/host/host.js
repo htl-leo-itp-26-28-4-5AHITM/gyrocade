@@ -5,24 +5,33 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { t, translatePage } from '/shared/i18n.js';
+import { bindLanguageSwitch, onLanguageChange, t, translatePage } from '/shared/i18n.js';
 import { MSG } from '/shared/protocol.js';
 import { createArena } from './games/arena.js';
 
-// Host screen: owns the renderer and the server connection, and runs one game at a time
-// (so far only the lobby arena: every phone that joins rolls a ball around).
+// Host screen: owns the renderer, the server connection and the lobby panel, and runs one game
+// at a time (so far only the lobby arena: every phone that joins rolls a ball around).
 // A game is { kind, scene, camera, background?, bloom, exposure?, over?, addPlayer, removePlayer,
 // renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment }.
 
 const RECONNECT_MS = 1000;
+const WIFI_REFRESH_MS = 30_000;
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
 const els = {
+  lobby: $('lobby'),
+  qr: $('qr'),
+  qrBig: $('qr-big'),
+  qrOverlay: $('qr-overlay'),
+  joinUrl: $('join-url'),
+  joinUrlBig: $('join-url-big'),
+  wifi: $('wifi'),
   banner: $('banner'),
 };
 
 translatePage();
+bindLanguageSwitch($('lang-switch'));
 
 // Canvas textures (ball initials, track signs) are drawn once, so the display font has to be
 // there first. Without it (offline cache miss) they fall back to a system font after a moment.
@@ -93,7 +102,9 @@ function startGame(create) {
   renderPass.scene = game.scene;
   renderPass.camera = game.camera;
   Object.assign(bloom, game.bloom);
+  els.lobby.hidden = game.kind !== 'arena';
   resize();
+  fitQrCodes(); // the panel was hidden during the game: the QR code may have been sized to nothing
 }
 
 // --- Players ------------------------------------------------------------------
@@ -117,6 +128,10 @@ function renamePlayer(player, name) {
   for (const label of stage.querySelectorAll(`.name-tag[data-player="${player.id}"] .label`)) label.textContent = name;
   game.renamePlayer?.(player.id, name); // the initial on the ball
 }
+
+onLanguageChange(() => {
+  renderWifi();
+});
 
 // --- Loop ---------------------------------------------------------------------
 
@@ -199,4 +214,73 @@ function connect() {
   };
 }
 
+let joinInfo = { joinUrl: null, typeAddress: '', qrSvg: '', wifi: null };
+let joinInfoTimer = 0;
+
+async function loadJoinInfo() {
+  clearTimeout(joinInfoTimer);
+  try {
+    const info = await fetch('/api/info').then((r) => r.json());
+    if (info.qrSvg !== joinInfo.qrSvg) {
+      els.qr.innerHTML = info.qrSvg;
+      els.qrBig.innerHTML = info.qrSvg;
+    }
+    joinInfo = info;
+    for (const el of [els.joinUrl, els.joinUrlBig]) el.textContent = info.typeAddress;
+    renderWifi();
+    fitQrCodes();
+  } catch {
+    // server restarting: try again on the next refresh
+  }
+  joinInfoTimer = setTimeout(loadJoinInfo, WIFI_REFRESH_MS);
+}
+
+// Sizes each QR code so every module is a whole number of screen pixels: no blurry or uneven
+// squares on scaled displays (125 %, 150 %) or projectors.
+function fitQrCodes() {
+  const panelMax = Math.min(els.qr.parentElement.clientWidth - 48, window.innerHeight * 0.25);
+  fitQr(els.qr, panelMax);
+  fitQr(els.qrBig, Math.min(window.innerWidth, window.innerHeight) * 0.75);
+}
+
+function fitQr(container, maxCss) {
+  const svg = container.querySelector('svg');
+  if (!svg || maxCss <= 0) return;
+  const modules = svg.viewBox.baseVal.width;
+  const dpr = window.devicePixelRatio || 1;
+  const module = Math.max(1, Math.floor((maxCss * dpr) / modules)) / dpr;
+  svg.style.width = svg.style.height = `${module * modules}px`;
+}
+
+window.addEventListener('resize', fitQrCodes);
+
+function renderWifi() {
+  const { wifi } = joinInfo;
+  els.wifi.textContent = wifi ? t('lobby.wifi', { name: wifi }) : t('lobby.wifiGeneric');
+}
+
+window.addEventListener('keydown', (event) => {
+  if (event.repeat) return;
+  switch (event.key.toLowerCase()) {
+    case 'q':
+      els.qrOverlay.hidden = !els.qrOverlay.hidden;
+      fitQrCodes();
+      break;
+    case 'l':
+      els.lobby.hidden = !els.lobby.hidden;
+      fitQrCodes();
+      break;
+    case 'f':
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+      break;
+    case 'escape':
+      if (!els.qrOverlay.hidden) els.qrOverlay.hidden = true;
+      break;
+  }
+});
+els.qrOverlay.addEventListener('click', () => (els.qrOverlay.hidden = true));
+
+renderWifi();
+loadJoinInfo();
 connect();
