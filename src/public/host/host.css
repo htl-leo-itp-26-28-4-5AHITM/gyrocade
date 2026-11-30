@@ -79,6 +79,25 @@ button {
   display: none;
 }
 
+/* Player avatar: the ball from the big screen, flat. White badge with the initial. */
+.avatar {
+  --size: 36px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, #fff 0 40%, transparent 42%),
+    radial-gradient(circle at 35% 28%, color-mix(in srgb, var(--color) 55%, #fff) 0, var(--color) 45%, color-mix(in srgb, var(--color) 60%, #000) 100%);
+  color: color-mix(in srgb, var(--color) 30%, #0c0820);
+  font-family: var(--font-display);
+  font-size: calc(var(--size) * 0.38);
+  line-height: 1;
+  padding-top: calc(var(--size) * 0.04); /* Bungee sits high: optical centre */
+}
+
 /* --- Lobby panel ----------------------------------------------------------------
    Order: join (how to get in) → players (who's in, what happens next). Fits a 900 px tall
    screen with 8 players; shorter screens drop the join steps first. */
@@ -262,6 +281,112 @@ button {
   font-weight: 800;
 }
 
+/* Players: heading, what happens next, 8 slots */
+.players {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.players-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.players-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.player-count {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.slots {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 54px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--night-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition:
+    opacity 0.2s,
+    box-shadow 0.2s;
+}
+
+.slot.empty {
+  justify-content: center;
+  background: none;
+  box-shadow: inset 0 0 0 1px rgba(43, 36, 82, 0.6);
+  color: #4d4778;
+  font-size: 15px;
+}
+
+.slot-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.slot-name {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot-state {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.slot.offline {
+  opacity: 0.45;
+}
+
+.slot.offline .slot-state {
+  color: var(--amber);
+}
+
+/* join animation: the slot pops in with a flash in the player's color */
+.slot.joined {
+  animation: slot-join 0.7s ease-out;
+}
+
+@keyframes slot-join {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  40% {
+    transform: scale(1.05);
+    opacity: 1;
+    box-shadow: 0 0 32px var(--color);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 .keys {
   margin: auto 0 0;
   font-size: 14px;
@@ -280,6 +405,11 @@ kbd {
   font-weight: 400;
   text-align: center;
   color: var(--fg);
+}
+
+/* the steps go first when space runs out: once players are in, or on short screens */
+.lobby.crowded .steps {
+  display: none;
 }
 
 @media (max-height: 860px) {
@@ -306,6 +436,49 @@ kbd {
   }
   .join-url {
     font-size: 28px;
+  }
+  .slot {
+    height: 46px;
+  }
+  .slot .avatar {
+    --size: 30px;
+  }
+}
+
+/* --- Empty lobby: one line for the room -------------------------------------------- */
+
+.stage-hint {
+  position: absolute;
+  top: 9%;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0 24px;
+  font-family: var(--font-display);
+  font-size: clamp(26px, 2.6vw, 44px);
+  line-height: 1.1;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--fg);
+  text-shadow: 0 0 22px rgba(0, 240, 255, 0.55);
+  pointer-events: none;
+  animation: hint-breathe 3.2s ease-in-out infinite;
+}
+
+.stage-hint[hidden] {
+  display: none;
+}
+
+@keyframes hint-breathe {
+  50% {
+    opacity: 0.6;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-hint {
+    animation: none;
   }
 }
 

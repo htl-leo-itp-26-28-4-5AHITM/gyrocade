@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { bindLanguageSwitch, onLanguageChange, t, translatePage } from '/shared/i18n.js';
-import { MSG } from '/shared/protocol.js';
+import { MAX_PLAYERS, MSG } from '/shared/protocol.js';
 import { createArena } from './games/arena.js';
 
 // Host screen: owns the renderer, the server connection and the lobby panel, and runs one game
@@ -27,7 +27,10 @@ const els = {
   joinUrl: $('join-url'),
   joinUrlBig: $('join-url-big'),
   wifi: $('wifi'),
+  playerCount: $('player-count'),
+  slots: $('slots'),
   banner: $('banner'),
+  stageHint: $('stage-hint'),
 };
 
 translatePage();
@@ -82,7 +85,7 @@ new ResizeObserver(resize).observe(stage);
 
 // --- Games --------------------------------------------------------------------
 
-const players = new Map(); // id -> { id, name, color, tilt }
+const players = new Map(); // id -> { id, name, color, tilt, connected, card }
 let game = null;
 
 function startGame(create) {
@@ -103,39 +106,85 @@ function startGame(create) {
   renderPass.camera = game.camera;
   Object.assign(bloom, game.bloom);
   els.lobby.hidden = game.kind !== 'arena';
+  renderStageHint();
   resize();
   fitQrCodes(); // the panel was hidden during the game: the QR code may have been sized to nothing
 }
 
 // --- Players ------------------------------------------------------------------
 
-function addPlayer({ id, name, color }) {
+function addPlayer({ id, name, color, connected = true }) {
   if (players.has(id)) return;
-  const player = { id, name, color, tilt: { x: 0, y: 0 } };
+  const card = document.createElement('li');
+  card.className = 'slot joined';
+  card.style.setProperty('--color', color);
+  card.innerHTML = `<span class="avatar"></span>
+    <span class="slot-text"><span class="slot-name"></span><span class="slot-state"></span></span>`;
+  card.querySelector('.avatar').textContent = initial(name);
+  card.querySelector('.slot-name').textContent = name;
+  card.addEventListener('animationend', () => card.classList.remove('joined'), { once: true });
+
+  const player = { id, name, color, tilt: { x: 0, y: 0 }, connected, card };
   players.set(id, player);
   game.addPlayer(player);
+  renderPanel();
 }
 
 function removePlayer(id) {
   if (!players.has(id)) return;
   players.delete(id);
   game.removePlayer(id);
+  renderPanel();
 }
 
-// A player who rejoined under another name: the name tags in the game follow.
+// A player who rejoined under another name: the lobby card and the name tags in the game follow.
 function renamePlayer(player, name) {
   player.name = name;
+  player.card.querySelector('.avatar').textContent = initial(name);
+  player.card.querySelector('.slot-name').textContent = name;
   for (const label of stage.querySelectorAll(`.name-tag[data-player="${player.id}"] .label`)) label.textContent = name;
   game.renamePlayer?.(player.id, name); // the initial on the ball
 }
 
+const initial = (name) => [...name.trim()][0]?.toUpperCase() ?? '?';
+
+function renderPanel() {
+  const list = [...players.values()];
+  els.playerCount.textContent = `${list.length}/${MAX_PLAYERS}`;
+
+  for (const p of list) {
+    p.card.classList.toggle('offline', !p.connected);
+    p.card.querySelector('.slot-state').textContent = p.connected ? '' : t('lobby.reconnecting');
+  }
+  // Free slots only up to the next full row (at least two rows), so the panel grows with the
+  // lobby and fits short screens; the count above still shows the maximum.
+  const shown = Math.min(MAX_PLAYERS, Math.max(4, Math.ceil((list.length + 1) / 2) * 2));
+  const empty = Array.from({ length: shown - list.length }, () => {
+    const slot = document.createElement('li');
+    slot.className = 'slot empty';
+    slot.textContent = t('lobby.freeSlot');
+    return slot;
+  });
+  els.slots.replaceChildren(...list.map((p) => p.card), ...empty);
+  // once a few players are in, the room has seen how joining works: the steps make room
+  els.lobby.classList.toggle('crowded', list.length >= 4);
+  renderStageHint();
+}
+
+// Only while the lobby is empty and the panel it points at is on screen.
+function renderStageHint() {
+  els.stageHint.hidden = players.size > 0 || game?.kind !== 'arena' || els.lobby.hidden;
+}
+
 onLanguageChange(() => {
+  renderPanel();
   renderWifi();
 });
 
 // --- Loop ---------------------------------------------------------------------
 
 startGame(createArena);
+renderPanel();
 
 const timer = new THREE.Timer();
 renderer.setAnimationLoop((timestamp) => {
@@ -187,7 +236,9 @@ function connect() {
       case MSG.PLAYER_STATUS: {
         const player = players.get(msg.id);
         if (!player) break;
+        player.connected = msg.connected;
         if (typeof msg.name === 'string' && msg.name !== player.name) renamePlayer(player, msg.name);
+        renderPanel();
         break;
       }
       case MSG.TILT: {
@@ -268,6 +319,7 @@ window.addEventListener('keydown', (event) => {
       break;
     case 'l':
       els.lobby.hidden = !els.lobby.hidden;
+      renderStageHint();
       fitQrCodes();
       break;
     case 'f':

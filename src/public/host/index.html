@@ -21,7 +21,10 @@
     <script type="module" src="/host/host.js"></script>
   </head>
   <body>
-    <div id="stage" class="stage"></div>
+    <div id="stage" class="stage">
+      <!-- Nobody has joined yet: one line for the room, pointing at the panel -->
+      <p id="stage-hint" class="stage-hint" data-i18n="lobby.stageHint" hidden></p>
+    </div>
 
     <aside id="lobby" class="lobby">
       <header class="lobby-header">
@@ -49,6 +52,14 @@
           <li data-i18n="lobby.step2"></li>
           <li data-i18n="lobby.step3"></li>
         </ol>
+      </section>
+
+      <section class="players">
+        <div class="players-head">
+          <h2 class="players-title" data-i18n="lobby.players"></h2>
+          <span id="player-count" class="player-count"></span>
+        </div>
+        <ul id="slots" class="slots"></ul>
       </section>
 
       <p class="keys" data-i18n-html="lobby.keys"></p>
