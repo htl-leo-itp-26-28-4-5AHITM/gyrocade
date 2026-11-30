@@ -24,6 +24,19 @@
     <div id="stage" class="stage">
       <!-- Nobody has joined yet: one line for the room, pointing at the panel -->
       <p id="stage-hint" class="stage-hint" data-i18n="lobby.stageHint" hidden></p>
+
+      <!-- Everyone is ready: short countdown before the game -->
+      <div id="countdown" class="stage-overlay countdown" hidden>
+        <p class="overlay-title" data-i18n="host.countdownTitle"></p>
+        <div class="ring">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle class="ring-track" cx="50" cy="50" r="45" />
+            <circle id="countdown-progress" class="ring-progress" cx="50" cy="50" r="45" pathLength="100" />
+          </svg>
+          <span id="countdown-number" class="ring-number"></span>
+        </div>
+        <p class="overlay-sub" data-i18n="host.countdownSub"></p>
+      </div>
     </div>
 
     <aside id="lobby" class="lobby">
@@ -58,7 +71,9 @@
         <div class="players-head">
           <h2 class="players-title" data-i18n="lobby.players"></h2>
           <span id="player-count" class="player-count"></span>
+          <span id="ready-count" class="ready-count"></span>
         </div>
+        <p id="lobby-status" class="lobby-status" aria-live="polite"></p>
         <ul id="slots" class="slots"></ul>
       </section>
 

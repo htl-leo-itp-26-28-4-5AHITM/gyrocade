@@ -5,12 +5,15 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { bindLanguageSwitch, onLanguageChange, t, translatePage } from '/shared/i18n.js';
-import { MAX_PLAYERS, MSG } from '/shared/protocol.js';
+import { isPhone, isTablet } from '/shared/device.js';
+import { bindLanguageSwitch, deviceWord, onLanguageChange, t, translatePage } from '/shared/i18n.js';
+import { MAX_PLAYERS, MSG, PHASE, READY_COUNTDOWN_SECONDS } from '/shared/protocol.js';
 import { createArena } from './games/arena.js';
+import { FIRST_GAME, MIN_PLAYERS_TO_START } from './games/index.js';
 
 // Host screen: owns the renderer, the server connection and the lobby panel, and runs one game
-// at a time (so far only the lobby arena: every phone that joins rolls a ball around).
+// at a time. Lobby flow: players join (arena toy) -> everyone taps READY on their phone ->
+// short countdown -> the Knockout Arena runs (Sprint 2 has one game; the vote comes in Sprint 3).
 // A game is { kind, scene, camera, background?, bloom, exposure?, over?, addPlayer, removePlayer,
 // renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment }.
 
@@ -28,7 +31,12 @@ const els = {
   joinUrlBig: $('join-url-big'),
   wifi: $('wifi'),
   playerCount: $('player-count'),
+  readyCount: $('ready-count'),
   slots: $('slots'),
+  lobbyStatus: $('lobby-status'),
+  countdown: $('countdown'),
+  countdownNumber: $('countdown-number'),
+  countdownProgress: $('countdown-progress'),
   banner: $('banner'),
   stageHint: $('stage-hint'),
 };
@@ -85,8 +93,9 @@ new ResizeObserver(resize).observe(stage);
 
 // --- Games --------------------------------------------------------------------
 
-const players = new Map(); // id -> { id, name, color, tilt, connected, card }
+const players = new Map(); // id -> { id, name, color, tilt, ready, connected, card }
 let game = null;
+let minigame = null; // the game entry that is running, for rematches
 
 function startGame(create) {
   game?.dispose();
@@ -111,9 +120,72 @@ function startGame(create) {
   fitQrCodes(); // the panel was hidden during the game: the QR code may have been sized to nothing
 }
 
+function backToLobby() {
+  startGame(createArena);
+  enterLobby();
+}
+
+function launch(entry) {
+  minigame = entry;
+  setPhase({ phase: PHASE.GAME, game: entry.id, controls: entry.controls ?? [] });
+  startGame(entry.create);
+}
+
+// --- Lobby flow: ready-up -> countdown -> game ------------------------------------
+
+const flow = {
+  phase: PHASE.LOBBY,
+  endsAt: 0, // performance.now() when the countdown ends
+  lastPhaseMsg: { type: MSG.PHASE, phase: PHASE.LOBBY },
+};
+
+// Tells the phones (via the server) what to show.
+function setPhase(msg) {
+  flow.phase = msg.phase;
+  flow.lastPhaseMsg = { type: MSG.PHASE, ...msg };
+  send(flow.lastPhaseMsg);
+}
+
+function enterLobby() {
+  for (const p of players.values()) p.ready = false;
+  setPhase({ phase: PHASE.LOBBY });
+  renderOverlays();
+  renderPanel();
+}
+
+const allReady = () =>
+  players.size >= MIN_PLAYERS_TO_START && [...players.values()].every((p) => p.connected && p.ready);
+
+// Called whenever players, ready or connection state change.
+function checkReady() {
+  if (flow.phase === PHASE.LOBBY && allReady()) {
+    flow.endsAt = performance.now() + READY_COUNTDOWN_SECONDS * 1000;
+    setPhase({ phase: PHASE.COUNTDOWN, seconds: READY_COUNTDOWN_SECONDS });
+  } else if (flow.phase === PHASE.COUNTDOWN && !allReady()) {
+    setPhase({ phase: PHASE.LOBBY }); // someone un-readied, left or dropped: cancel
+  }
+  renderOverlays();
+  renderPanel();
+}
+
+// Countdown timer, called every frame.
+function tickFlow() {
+  const left = Math.max(0, (flow.endsAt - performance.now()) / 1000);
+  if (flow.phase === PHASE.COUNTDOWN) {
+    els.countdownNumber.textContent = Math.ceil(left);
+    els.countdownProgress.style.strokeDashoffset = 100 - (left / READY_COUNTDOWN_SECONDS) * 100;
+    els.lobbyStatus.textContent = t('lobby.countdown', { seconds: Math.ceil(left) });
+    if (left === 0) {
+      launch(FIRST_GAME);
+      renderOverlays();
+      renderPanel();
+    }
+  }
+}
+
 // --- Players ------------------------------------------------------------------
 
-function addPlayer({ id, name, color, connected = true }) {
+function addPlayer({ id, name, color, device = 'other', connected = true }) {
   if (players.has(id)) return;
   const card = document.createElement('li');
   card.className = 'slot joined';
@@ -124,17 +196,18 @@ function addPlayer({ id, name, color, connected = true }) {
   card.querySelector('.slot-name').textContent = name;
   card.addEventListener('animationend', () => card.classList.remove('joined'), { once: true });
 
-  const player = { id, name, color, tilt: { x: 0, y: 0 }, connected, card };
+  const player = { id, name, color, device, tilt: { x: 0, y: 0 }, ready: false, connected, card };
   players.set(id, player);
   game.addPlayer(player);
-  renderPanel();
+  checkReady();
 }
 
 function removePlayer(id) {
   if (!players.has(id)) return;
   players.delete(id);
   game.removePlayer(id);
-  renderPanel();
+  if (players.size === 0) return game.kind === 'arena' ? enterLobby() : backToLobby();
+  checkReady();
 }
 
 // A player who rejoined under another name: the lobby card and the name tags in the game follow.
@@ -148,13 +221,29 @@ function renamePlayer(player, name) {
 
 const initial = (name) => [...name.trim()][0]?.toUpperCase() ?? '?';
 
+// What to call the players' devices in host texts: "iPad" if everyone has one, "tablet" if all
+// are tablets, "phone or tablet" if mixed, "phone" otherwise.
+function playersDevice() {
+  const devices = [...players.values()].map((p) => p.device).filter((d) => d !== 'other');
+  if (devices.length === 0) return deviceWord('phone');
+  if (devices.every((d) => d === devices[0])) return deviceWord(devices[0]);
+  if (devices.every(isTablet)) return deviceWord('tablet');
+  if (devices.every(isPhone)) return deviceWord('phone');
+  return deviceWord('mixed');
+}
+
 function renderPanel() {
   const list = [...players.values()];
+  const ready = list.filter((p) => p.ready && p.connected).length;
   els.playerCount.textContent = `${list.length}/${MAX_PLAYERS}`;
+  els.readyCount.textContent = list.length ? t('lobby.readyCount', { ready, total: list.length }) : '';
 
   for (const p of list) {
+    p.card.classList.toggle('ready', p.ready && p.connected);
     p.card.classList.toggle('offline', !p.connected);
-    p.card.querySelector('.slot-state').textContent = p.connected ? '' : t('lobby.reconnecting');
+    p.card.querySelector('.slot-state').textContent = !p.connected
+      ? t('lobby.reconnecting')
+      : t(p.ready ? 'lobby.ready' : 'lobby.notReady') + (p.ready ? ' ✓' : '');
   }
   // Free slots only up to the next full row (at least two rows), so the panel grows with the
   // lobby and fits short screens; the count above still shows the maximum.
@@ -169,11 +258,21 @@ function renderPanel() {
   // once a few players are in, the room has seen how joining works: the steps make room
   els.lobby.classList.toggle('crowded', list.length >= 4);
   renderStageHint();
+
+  const missing = MIN_PLAYERS_TO_START - list.length;
+  els.lobbyStatus.classList.toggle('counting', flow.phase === PHASE.COUNTDOWN);
+  if (flow.phase === PHASE.COUNTDOWN) tickFlow();
+  else if (missing > 0) els.lobbyStatus.textContent = t('lobby.needPlayers', { count: missing });
+  else els.lobbyStatus.textContent = t('lobby.needReady', { device: playersDevice() });
 }
 
 // Only while the lobby is empty and the panel it points at is on screen.
 function renderStageHint() {
   els.stageHint.hidden = players.size > 0 || game?.kind !== 'arena' || els.lobby.hidden;
+}
+
+function renderOverlays() {
+  els.countdown.hidden = flow.phase !== PHASE.COUNTDOWN;
 }
 
 onLanguageChange(() => {
@@ -190,6 +289,7 @@ const timer = new THREE.Timer();
 renderer.setAnimationLoop((timestamp) => {
   timer.update(timestamp);
   game.update(Math.min(timer.getDelta(), 0.05));
+  tickFlow();
   composer.render();
   labelRenderer.render(game.scene, game.camera);
 });
@@ -209,13 +309,23 @@ if (new URLSearchParams(location.search).has('diag')) {
 
 // --- Network ------------------------------------------------------------------
 
+let socket = null;
+
+function send(msg) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+
 function connect() {
   const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(`${protocol}://${location.host}/ws`);
+  socket = ws;
 
   ws.onopen = () => {
     els.banner.hidden = true;
-    ws.send(JSON.stringify({ type: MSG.HOST_HELLO }));
+    // The server forgets the phase when we reconnect, so the hello carries it (with the time left).
+    const phase = { ...flow.lastPhaseMsg };
+    if (typeof phase.seconds === 'number') phase.seconds = Math.max(0, (flow.endsAt - performance.now()) / 1000);
+    ws.send(JSON.stringify({ type: MSG.HOST_HELLO, phase }));
   };
 
   ws.onmessage = (event) => {
@@ -237,10 +347,21 @@ function connect() {
         const player = players.get(msg.id);
         if (!player) break;
         player.connected = msg.connected;
+        if (typeof msg.device === 'string') player.device = msg.device;
         if (typeof msg.name === 'string' && msg.name !== player.name) renamePlayer(player, msg.name);
-        renderPanel();
+        checkReady();
         break;
       }
+      case MSG.READY: {
+        const player = players.get(msg.id);
+        if (!player || (flow.phase !== PHASE.LOBBY && flow.phase !== PHASE.COUNTDOWN)) break;
+        player.ready = msg.ready;
+        checkReady();
+        break;
+      }
+      case MSG.DASH:
+        game.dash?.(msg.id);
+        break;
       case MSG.TILT: {
         const player = players.get(msg.id);
         if (player) {
@@ -326,8 +447,17 @@ window.addEventListener('keydown', (event) => {
       if (document.fullscreenElement) document.exitFullscreen();
       else document.documentElement.requestFullscreen();
       break;
+    case ' ':
+    case 'enter':
+      event.preventDefault();
+      if (game.kind !== 'arena' && game.over) backToLobby();
+      break;
+    case 'r':
+      if (game.kind !== 'arena' && game.over && players.size >= minigame.minPlayers) launch(minigame);
+      break;
     case 'escape':
       if (!els.qrOverlay.hidden) els.qrOverlay.hidden = true;
+      else if (game.kind !== 'arena') backToLobby();
       break;
   }
 });
