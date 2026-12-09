@@ -1,8 +1,8 @@
 {
-  "name": "gyrocade-sprint-2",
+  "name": "gyrocade-sprint-3",
   "version": "0.1.0",
   "private": true,
-  "description": "Gyrocade Sprint 2: QR join, lobby and the first game (Knockout Arena) for 4 players.",
+  "description": "Gyrocade Sprint 3: two games, game selection by vote, sound, tested with 4+ phones.",
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
