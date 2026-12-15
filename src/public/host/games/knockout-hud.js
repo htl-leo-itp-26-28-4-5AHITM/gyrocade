@@ -1,7 +1,8 @@
-import { getLanguage, onLanguageChange, t, translatePage } from '/shared/i18n.js';
+import { onLanguageChange, t, translatePage } from '/shared/i18n.js';
+import { avatar, ordinal } from './race-hud.js';
 
 // DOM overlay for the Knockout Arena: round label, live scoreboard, knockout feed,
-// announcements and the results table. Uses the shared game HUD styles (.race-* in host.css).
+// announcements and the results table. Reuses the race HUD styles (announcements, panels).
 
 const FEED_SECONDS = 4;
 const FEED_MAX = 4;
@@ -17,7 +18,7 @@ export function createKnockoutHud(stage) {
     <div class="race-results" hidden>
       <h2></h2>
       <ol></ol>
-      <p class="keys" data-i18n-html="game.keys" hidden></p>
+      <p class="keys" data-i18n-html="race.keys" hidden></p>
     </div>`;
   translatePage(root);
   stage.appendChild(root);
@@ -142,15 +143,4 @@ function line(player, place, cells) {
     li.append(span);
   }
   return li;
-}
-
-const ORDINALS = ['1st', '2nd', '3rd'];
-const ordinal = (n) => (getLanguage() === 'de' ? `${n}.` : (ORDINALS[n - 1] ?? `${n}th`));
-
-function avatar(player) {
-  const element = document.createElement('span');
-  element.className = 'avatar';
-  element.style.setProperty('--color', player.color);
-  element.textContent = [...player.name.trim()][0]?.toUpperCase() ?? '?';
-  return element;
 }
