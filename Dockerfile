@@ -5,8 +5,9 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 COPY src/package.json src/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
-COPY src/server ./server
-COPY src/public ./public
+# The source files may carry mode 700 (e.g. from OneDrive); without --chown the user node cannot read them.
+COPY --chown=node:node src/server ./server
+COPY --chown=node:node src/public ./public
 USER node
 EXPOSE 8080
 # PUBLIC_URL (set in leocloud/gyrocade.yaml) switches the server to plain HTTP: TLS ends at the cluster edge.
