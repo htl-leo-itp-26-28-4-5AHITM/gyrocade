@@ -6,19 +6,21 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { isPhone, isTablet } from '/shared/device.js';
-import { bindLanguageSwitch, deviceWord, onLanguageChange, t, translatePage } from '/shared/i18n.js';
-import { MAX_PLAYERS, MSG, PHASE, READY_COUNTDOWN_SECONDS } from '/shared/protocol.js';
+import { bindLanguageSwitch, deviceWord, onLanguageChange, pick, t, translatePage } from '/shared/i18n.js';
+import { MAX_PLAYERS, MSG, PHASE, READY_COUNTDOWN_SECONDS, VOTE_SECONDS } from '/shared/protocol.js';
 import { createArena } from './games/arena.js';
-import { FIRST_GAME, MIN_PLAYERS_TO_START } from './games/index.js';
+import { MIN_PLAYERS_TO_START, MINIGAMES } from './games/index.js';
 
 // Host screen: owns the renderer, the server connection and the lobby panel, and runs one game
 // at a time. Lobby flow: players join (arena toy) -> everyone taps READY on their phone ->
-// short countdown -> the Knockout Arena runs (Sprint 2 has one game; the vote comes in Sprint 3).
+// short countdown -> phones vote for a minigame (tie: roulette) -> the minigame runs.
 // A game is { kind, scene, camera, background?, bloom, exposure?, over?, addPlayer, removePlayer,
 // renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment }.
 
 const RECONNECT_MS = 1000;
 const WIFI_REFRESH_MS = 30_000;
+const ROULETTE_MS = 2600;
+const WINNER_MS = 1800;
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -37,6 +39,11 @@ const els = {
   countdown: $('countdown'),
   countdownNumber: $('countdown-number'),
   countdownProgress: $('countdown-progress'),
+  vote: $('vote'),
+  voteTitle: $('vote-title'),
+  voteSeconds: $('vote-seconds'),
+  voteProgress: $('vote-progress'),
+  voteCards: $('vote-cards'),
   banner: $('banner'),
   stageHint: $('stage-hint'),
 };
@@ -95,7 +102,7 @@ new ResizeObserver(resize).observe(stage);
 
 const players = new Map(); // id -> { id, name, color, tilt, ready, connected, card }
 let game = null;
-let minigame = null; // the game entry that is running, for rematches
+let minigame = null; // MINIGAMES entry that is running, for rematches
 
 function startGame(create) {
   game?.dispose();
@@ -131,11 +138,13 @@ function launch(entry) {
   startGame(entry.create);
 }
 
-// --- Lobby flow: ready-up -> countdown -> game ------------------------------------
+// --- Lobby flow: ready-up -> countdown -> vote ------------------------------------
 
 const flow = {
-  phase: PHASE.LOBBY,
-  endsAt: 0, // performance.now() when the countdown ends
+  phase: PHASE.LOBBY, // also 'roulette' while the tie-breaker spins (host only)
+  endsAt: 0, // performance.now() when the countdown / vote ends
+  options: [], // MINIGAMES entries that can be voted for
+  votes: new Map(), // player id -> minigame id
   lastPhaseMsg: { type: MSG.PHASE, phase: PHASE.LOBBY },
 };
 
@@ -148,11 +157,13 @@ function setPhase(msg) {
 
 function enterLobby() {
   for (const p of players.values()) p.ready = false;
+  flow.votes.clear();
   setPhase({ phase: PHASE.LOBBY });
   renderOverlays();
   renderPanel();
 }
 
+const connectedPlayers = () => [...players.values()].filter((p) => p.connected);
 const allReady = () =>
   players.size >= MIN_PLAYERS_TO_START && [...players.values()].every((p) => p.connected && p.ready);
 
@@ -168,18 +179,93 @@ function checkReady() {
   renderPanel();
 }
 
-// Countdown timer, called every frame.
+function startVote() {
+  flow.options = MINIGAMES.filter((g) => players.size >= g.minPlayers);
+  if (flow.options.length === 0) return enterLobby();
+  flow.votes.clear();
+  flow.endsAt = performance.now() + VOTE_SECONDS * 1000;
+  setPhase({
+    phase: PHASE.VOTE,
+    seconds: VOTE_SECONDS,
+    options: flow.options.map(({ id, name }) => ({ id, name })),
+  });
+  renderOverlays();
+  renderPanel();
+}
+
+function onVote(id, gameId) {
+  if (flow.phase !== PHASE.VOTE || !players.has(id) || !flow.options.some((o) => o.id === gameId)) return;
+  flow.votes.set(id, gameId);
+  renderVoteCards();
+  checkVoteDone();
+}
+
+// The vote ends early once every connected player has voted (dropped phones aren't waited for).
+function checkVoteDone() {
+  if (flow.phase !== PHASE.VOTE) return;
+  const connected = connectedPlayers();
+  if (connected.length > 0 && connected.every((p) => flow.votes.has(p.id))) finishVote();
+}
+
+// Too few players left for any game on offer (e.g. someone left during the vote or roulette).
+const tooFewForVote = () => players.size < Math.min(...flow.options.map((o) => o.minPlayers));
+
+// Most votes wins; a tie (or no votes at all) is decided by a roulette.
+function finishVote() {
+  const counts = new Map(flow.options.map((o) => [o.id, 0]));
+  for (const gameId of flow.votes.values()) counts.set(gameId, counts.get(gameId) + 1);
+  const best = Math.max(...counts.values());
+  const candidates = flow.options.filter((o) => counts.get(o.id) === best);
+  flow.phase = 'roulette';
+
+  if (candidates.length === 1) return revealWinner(candidates[0]);
+  els.voteTitle.textContent = t('host.rouletteTitle');
+  const winner = candidates[Math.floor(Math.random() * candidates.length)];
+  // the spotlight hops between the candidates, slowing down, and stops on the winner
+  const hops = candidates.length * 6 + candidates.indexOf(winner);
+  let hop = 0;
+  const step = () => {
+    if (flow.phase !== 'roulette') return; // cancelled meanwhile
+    spotlight(candidates[hop % candidates.length].id);
+    if (hop === hops) return setTimeout(() => revealWinner(winner), 300);
+    hop++;
+    setTimeout(step, 60 + (ROULETTE_MS / hops) * (hop / hops) * 1.6);
+  };
+  step();
+}
+
+function spotlight(gameId) {
+  for (const card of els.voteCards.children) card.classList.toggle('spotlight', card.dataset.game === gameId);
+}
+
+function revealWinner(entry) {
+  if (flow.phase !== 'roulette') return; // cancelled meanwhile
+  els.voteTitle.textContent = `${t('host.winner')}: ${pick(entry.name)}`;
+  for (const card of els.voteCards.children) {
+    card.classList.remove('spotlight');
+    card.classList.toggle('winner', card.dataset.game === entry.id);
+    card.classList.toggle('loser', card.dataset.game !== entry.id);
+  }
+  setTimeout(() => {
+    if (flow.phase !== 'roulette') return; // cancelled meanwhile (e.g. everyone left)
+    if (players.size < entry.minPlayers) return enterLobby();
+    launch(entry);
+    renderOverlays();
+  }, WINNER_MS);
+}
+
+// Countdown and vote timers, called every frame.
 function tickFlow() {
   const left = Math.max(0, (flow.endsAt - performance.now()) / 1000);
   if (flow.phase === PHASE.COUNTDOWN) {
     els.countdownNumber.textContent = Math.ceil(left);
     els.countdownProgress.style.strokeDashoffset = 100 - (left / READY_COUNTDOWN_SECONDS) * 100;
     els.lobbyStatus.textContent = t('lobby.countdown', { seconds: Math.ceil(left) });
-    if (left === 0) {
-      launch(FIRST_GAME);
-      renderOverlays();
-      renderPanel();
-    }
+    if (left === 0) startVote();
+  } else if (flow.phase === PHASE.VOTE) {
+    els.voteSeconds.textContent = Math.ceil(left);
+    els.voteProgress.style.strokeDashoffset = 100 - (left / VOTE_SECONDS) * 100;
+    if (left === 0) finishVote();
   }
 }
 
@@ -205,8 +291,14 @@ function addPlayer({ id, name, color, device = 'other', connected = true }) {
 function removePlayer(id) {
   if (!players.has(id)) return;
   players.delete(id);
+  flow.votes.delete(id);
   game.removePlayer(id);
   if (players.size === 0) return game.kind === 'arena' ? enterLobby() : backToLobby();
+  if ((flow.phase === PHASE.VOTE || flow.phase === 'roulette') && tooFewForVote()) return enterLobby();
+  if (flow.phase === PHASE.VOTE) {
+    renderVoteCards();
+    checkVoteDone();
+  }
   checkReady();
 }
 
@@ -217,6 +309,7 @@ function renamePlayer(player, name) {
   player.card.querySelector('.slot-name').textContent = name;
   for (const label of stage.querySelectorAll(`.name-tag[data-player="${player.id}"] .label`)) label.textContent = name;
   game.renamePlayer?.(player.id, name); // the initial on the ball
+  if (flow.phase === PHASE.VOTE) renderVoteCards();
 }
 
 const initial = (name) => [...name.trim()][0]?.toUpperCase() ?? '?';
@@ -262,6 +355,9 @@ function renderPanel() {
   const missing = MIN_PLAYERS_TO_START - list.length;
   els.lobbyStatus.classList.toggle('counting', flow.phase === PHASE.COUNTDOWN);
   if (flow.phase === PHASE.COUNTDOWN) tickFlow();
+  else if (flow.phase === PHASE.VOTE || flow.phase === 'roulette') {
+    els.lobbyStatus.textContent = t('host.voteTitle', { device: playersDevice() });
+  }
   else if (missing > 0) els.lobbyStatus.textContent = t('lobby.needPlayers', { count: missing });
   else els.lobbyStatus.textContent = t('lobby.needReady', { device: playersDevice() });
 }
@@ -273,11 +369,54 @@ function renderStageHint() {
 
 function renderOverlays() {
   els.countdown.hidden = flow.phase !== PHASE.COUNTDOWN;
+  const voting = flow.phase === PHASE.VOTE || flow.phase === 'roulette';
+  els.vote.hidden = !voting;
+  if (flow.phase === PHASE.VOTE) {
+    els.voteTitle.textContent = t('host.voteTitle', { device: playersDevice() });
+    renderVoteCards();
+  }
+}
+
+function renderVoteCards() {
+  const total = Math.max(1, flow.votes.size);
+  els.voteCards.replaceChildren(
+    ...flow.options.map((entry) => {
+      const voters = [...flow.votes].filter(([, g]) => g === entry.id).map(([id]) => players.get(id)).filter(Boolean);
+      const card = document.createElement('div');
+      card.className = 'vote-card';
+      card.dataset.game = entry.id;
+      card.innerHTML = `<span class="game-art">${entry.art}</span>
+        <div class="vote-info">
+          <span class="vote-name"></span>
+          <span class="vote-description"></span>
+          <div class="vote-bar"><span></span></div>
+          <div class="vote-meta"><span class="vote-count"></span></div>
+        </div>`;
+      card.querySelector('.vote-name').textContent = pick(entry.name);
+      card.querySelector('.vote-description').textContent = pick(entry.description);
+      card.querySelector('.vote-count').textContent = t('host.votes', { count: voters.length });
+      const meta = card.querySelector('.vote-meta');
+      for (const voter of voters) {
+        const avatar = document.createElement('span');
+        avatar.className = 'avatar';
+        avatar.style.setProperty('--color', voter.color);
+        avatar.textContent = initial(voter.name);
+        meta.append(avatar);
+      }
+      // let the bar grow from its previous width
+      const bar = card.querySelector('.vote-bar span');
+      const previous = els.voteCards.querySelector(`[data-game="${entry.id}"] .vote-bar span`)?.style.width ?? '0%';
+      bar.style.width = previous;
+      requestAnimationFrame(() => (bar.style.width = `${(voters.length / total) * 100}%`));
+      return card;
+    }),
+  );
 }
 
 onLanguageChange(() => {
   renderPanel();
   renderWifi();
+  if (flow.phase === PHASE.VOTE) renderOverlays();
 });
 
 // --- Loop ---------------------------------------------------------------------
@@ -350,6 +489,7 @@ function connect() {
         if (typeof msg.device === 'string') player.device = msg.device;
         if (typeof msg.name === 'string' && msg.name !== player.name) renamePlayer(player, msg.name);
         checkReady();
+        checkVoteDone();
         break;
       }
       case MSG.READY: {
@@ -359,6 +499,9 @@ function connect() {
         checkReady();
         break;
       }
+      case MSG.VOTE:
+        onVote(msg.id, msg.game);
+        break;
       case MSG.DASH:
         game.dash?.(msg.id);
         break;
