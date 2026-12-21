@@ -8,7 +8,7 @@ const MAX_TILTS_PER_SECOND = 150; // phones send at most once per frame; anythin
 const MIN_DASH_INTERVAL_MS = 200; // the game has its own, longer cooldown; this just stops floods
 
 // Relays controller input to the host screen and keeps track of who is in the lobby.
-// The server holds no game logic: games and the lobby flow (ready-up) run on the host page.
+// The server holds no game logic: games and the lobby flow (ready-up, vote) run on the host page.
 // It only remembers the host's last phase message, so phones that join later get it too.
 export function attachGameServer(wss) {
   let host = null;
@@ -44,6 +44,13 @@ export function attachGameServer(wss) {
     if (dropped.length === 0) return false;
     removePlayer(dropped[0]);
     return true;
+  }
+
+  // Ids of the minigames on offer while a vote runs, null otherwise.
+  function voteOptions() {
+    const { msg } = phase;
+    if (msg.phase !== PHASE.VOTE || !Array.isArray(msg.options)) return null;
+    return new Set(msg.options.map((o) => o?.id));
   }
 
   function freeColor() {
@@ -138,6 +145,12 @@ export function attachGameServer(wss) {
         case MSG.READY: {
           if (!player || typeof msg.ready !== 'boolean') return;
           send(host, { type: MSG.READY, id: player.id, ready: msg.ready });
+          break;
+        }
+
+        case MSG.VOTE: {
+          if (!player || typeof msg.game !== 'string' || !voteOptions()?.has(msg.game)) return;
+          send(host, { type: MSG.VOTE, id: player.id, game: msg.game });
           break;
         }
 

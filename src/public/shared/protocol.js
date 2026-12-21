@@ -24,12 +24,15 @@ export const MSG = {
 
   // controller -> server: { ready }      server -> host: { id, ready }
   READY: 'ready',
+  // controller -> server: { game }       server -> host: { id, game }
+  VOTE: 'vote',
   // controller -> server: {}             server -> host: { id }
   // only while the running game lists 'dash' in its controls (see PHASE game)
   DASH: 'dash',
   // host -> server -> every controller (also sent to phones that join later):
   //   { phase: 'lobby' }                          show the READY button
-  //   { phase: 'countdown', seconds }             everyone is ready, the game starts soon
+  //   { phase: 'countdown', seconds }             everyone is ready, vote starts soon
+  //   { phase: 'vote', seconds, options: [{ id, name: { en, de } }] }
   //   { phase: 'game', game, controls: [] }       a minigame is running; controls: extra buttons
   //                                               the phone shows, e.g. ['dash']
   PHASE: 'phase',
@@ -38,11 +41,13 @@ export const MSG = {
 export const PHASE = {
   LOBBY: 'lobby',
   COUNTDOWN: 'countdown',
+  VOTE: 'vote',
   GAME: 'game',
 };
 
-export const MAX_PLAYERS = 4; // Sprint 2 goal: one game for 4 players
+export const MAX_PLAYERS = 8;
 export const READY_COUNTDOWN_SECONDS = 5;
+export const VOTE_SECONDS = 15;
 export const DASH_COOLDOWN_SECONDS = 2; // the phone greys out DASH this long after a tap
 
 export const PLAYER_COLORS = [
