@@ -1,5 +1,5 @@
 /* Phone / tablet controller. Fonts and color roles come from /shared/theme.css.
-   Bungee only for the logo, READY and DASH; everything else is Barlow.
+   Bungee only for the logo, READY, DASH and the vote title; everything else is Barlow.
    --player is set from the welcome message: the pad, the ball and the name use it. */
 
 :root {
@@ -521,6 +521,71 @@ header {
   display: none;
 }
 
+/* --- Vote ------------------------------------------------------------------------ */
+
+.vote {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 16px;
+  background: var(--night);
+}
+
+.vote[hidden] {
+  display: none;
+}
+
+.vote h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.1;
+  color: var(--cyan);
+  text-shadow: 0 0 14px rgba(0, 240, 255, 0.5);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.vote-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+  max-width: 640px;
+}
+
+.vote-option {
+  flex: 1 1 200px;
+  padding: 20px 16px;
+  border: 2px solid var(--line);
+  background: var(--night-2);
+  color: var(--fg);
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.vote-option[aria-pressed='true'] {
+  border-color: var(--player);
+  background: color-mix(in srgb, var(--player) 22%, var(--night-2));
+  box-shadow: 0 0 20px color-mix(in srgb, var(--player) 45%, transparent);
+}
+
+.vote-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 /* --- Landscape layout --------------------------------------------------------
    The controller is held sideways, so the screen HEIGHT is what's scarce (320 px on an
    iPhone SE with Safari's bar, 820 px on an iPad). Everything scales with the play screen's
@@ -622,6 +687,31 @@ header {
   #play-screen.landscape .phase-hint:not(:empty) + .hint:not(.important) {
     display: none;
   }
+}
+
+/* vote screen, scaled the same way */
+#play-screen.landscape .vote {
+  gap: clamp(8px, 4cqh, 24px);
+  padding: clamp(8px, 4cqh, 24px) max(16px, env(safe-area-inset-right)) clamp(8px, 4cqh, 24px)
+    max(16px, env(safe-area-inset-left));
+}
+
+#play-screen.landscape .vote h2 {
+  font-size: clamp(18px, 7cqh, 32px);
+}
+
+#play-screen.landscape .vote-options {
+  max-width: min(100%, 720px);
+}
+
+#play-screen.landscape .vote-option {
+  min-height: 48px;
+  padding: clamp(10px, 4cqh, 22px) 16px;
+  font-size: clamp(17px, 6cqh, 26px);
+}
+
+#play-screen.landscape .vote-status {
+  font-size: clamp(13px, 4cqh, 17px);
 }
 
 @media (prefers-reduced-motion: reduce) {
