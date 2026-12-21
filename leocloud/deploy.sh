@@ -23,6 +23,10 @@ leocloud --version >/dev/null 2>&1 \
 step "2/4 Docker"
 docker version --format '{{.Server.Version}}' >/dev/null 2>&1 \
   || fail "Docker läuft nicht (bei Colima: colima start)."
+docker buildx version >/dev/null 2>&1 || fail "Das Docker-Plugin buildx fehlt. Installieren:
+   brew install docker-buildx
+   mkdir -p ~/.docker/cli-plugins
+   ln -sfn \"\$(brew --prefix)/opt/docker-buildx/bin/docker-buildx\" ~/.docker/cli-plugins/docker-buildx"
 
 step "3/4 Login ghcr.io"
 docker login ghcr.io </dev/null 2>&1 | grep -q 'Login Succeeded' || fail "Kein gültiger ghcr.io-Login.
