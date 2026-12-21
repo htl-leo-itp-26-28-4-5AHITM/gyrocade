@@ -1,0 +1,22 @@
+# Only src/ is needed in the image; keep everything else and all secrets out.
+**/node_modules
+**/certs
+**/*.pem
+**/*.key
+**/*.crt
+**/id_rsa*
+**/.env
+**/.env.*
+.git
+.gitignore
+.claude
+.DS_Store
+**/.DS_Store
+documentation
+openspec
+leocloud
+AGENTS.md
+README.md
+package.json
+package-lock.json
+src/README.md
