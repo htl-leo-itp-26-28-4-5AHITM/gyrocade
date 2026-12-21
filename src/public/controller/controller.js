@@ -1,5 +1,5 @@
 import { detectDevice } from '/shared/device.js';
-import { bindLanguageSwitch, onLanguageChange, setOwnDevice, t } from '/shared/i18n.js';
+import { bindLanguageSwitch, onLanguageChange, pick, setOwnDevice, t } from '/shared/i18n.js';
 import { DASH_COOLDOWN_SECONDS, MAX_PLAYERS, MSG, PHASE } from '/shared/protocol.js';
 
 const MAX_TILT_DEG = 25; // tilting this far = full speed
@@ -31,6 +31,9 @@ const els = {
   calibrate: $('calibrate'),
   ready: $('ready'),
   dash: $('dash'),
+  vote: $('vote'),
+  voteOptions: $('vote-options'),
+  voteStatus: $('vote-status'),
 };
 
 const state = {
@@ -56,8 +59,9 @@ const state = {
   wakeLock: null,
   status: null, // [state, i18n key] of the connection status, re-rendered on language change
   phase: { phase: PHASE.LOBBY }, // last phase message from the host
-  phaseEndsAt: 0, // when the countdown of the current phase ends (performance.now())
+  phaseEndsAt: 0, // when the countdown / vote of the current phase ends (performance.now())
   ready: false,
+  vote: null, // id of the minigame this phone voted for
   dashReadyAt: 0, // performance.now() when DASH can be tapped again
 };
 
@@ -431,7 +435,7 @@ function send(msg) {
   if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
 }
 
-// --- Lobby flow: ready-up (run by the host, shown here) ----------------------
+// --- Lobby flow: ready-up and vote (run by the host, shown here) -------------
 
 function onPhase(msg) {
   const previous = state.phase.phase;
@@ -439,9 +443,13 @@ function onPhase(msg) {
   state.phaseEndsAt = typeof msg.seconds === 'number' ? performance.now() + msg.seconds * 1000 : 0;
 
   if (msg.phase === PHASE.LOBBY || msg.phase === PHASE.COUNTDOWN) {
-    // back from a game: everyone starts un-ready
-    if (previous === PHASE.GAME) state.ready = false;
+    // back from a game or vote: everyone starts un-ready
+    if (previous === PHASE.GAME || previous === PHASE.VOTE) state.ready = false;
     send({ type: MSG.READY, ready: state.ready }); // also restores the state after a reconnect
+  }
+  if (msg.phase === PHASE.VOTE) {
+    if (previous !== PHASE.VOTE) state.vote = null;
+    else if (state.vote) send({ type: MSG.VOTE, game: state.vote });
   }
   renderPhase();
 }
@@ -461,9 +469,36 @@ function renderPhase() {
 
   // games that use DASH say so in their phase message
   els.dash.hidden = !(phase === PHASE.GAME && state.phase.controls?.includes('dash'));
+
+  els.vote.hidden = phase !== PHASE.VOTE;
+  if (phase === PHASE.VOTE) {
+    els.voteOptions.replaceChildren(
+      ...(state.phase.options ?? []).map((option) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'vote-option';
+        button.textContent = pick(option.name);
+        button.setAttribute('aria-pressed', String(option.id === state.vote));
+        button.addEventListener('click', () => castVote(option.id));
+        return button;
+      }),
+    );
+    renderVoteStatus();
+  }
+}
+
+function renderVoteStatus() {
+  const left = t('ctrl.voteSeconds', { seconds: secondsLeft() });
+  els.voteStatus.textContent = state.vote ? `${t('ctrl.voted')} ${left}` : left;
 }
 
 const secondsLeft = () => Math.max(0, Math.ceil((state.phaseEndsAt - performance.now()) / 1000));
+
+function castVote(game) {
+  state.vote = game;
+  send({ type: MSG.VOTE, game });
+  renderPhase();
+}
 
 els.ready.addEventListener('click', () => {
   state.ready = !state.ready;
@@ -487,9 +522,11 @@ els.dash.addEventListener('pointerdown', (event) => {
   els.dash.classList.add('cooling');
 });
 
-// The countdown ticks locally between phase messages.
+// Countdowns tick locally between phase messages.
 setInterval(() => {
-  if (state.phase.phase === PHASE.COUNTDOWN) els.phaseHint.textContent = t('ctrl.countdown', { seconds: secondsLeft() });
+  const { phase } = state.phase;
+  if (phase === PHASE.COUNTDOWN) els.phaseHint.textContent = t('ctrl.countdown', { seconds: secondsLeft() });
+  if (phase === PHASE.VOTE) renderVoteStatus();
 }, 250);
 
 // --- Misc ---------------------------------------------------------------------
