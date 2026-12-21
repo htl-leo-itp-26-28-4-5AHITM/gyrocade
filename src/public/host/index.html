@@ -25,7 +25,7 @@
       <!-- Nobody has joined yet: one line for the room, pointing at the panel -->
       <p id="stage-hint" class="stage-hint" data-i18n="lobby.stageHint" hidden></p>
 
-      <!-- Everyone is ready: short countdown before the game -->
+      <!-- Everyone is ready: short countdown before the vote -->
       <div id="countdown" class="stage-overlay countdown" hidden>
         <p class="overlay-title" data-i18n="host.countdownTitle"></p>
         <div class="ring">
@@ -36,6 +36,21 @@
           <span id="countdown-number" class="ring-number"></span>
         </div>
         <p class="overlay-sub" data-i18n="host.countdownSub"></p>
+      </div>
+
+      <!-- Phones vote for the next minigame -->
+      <div id="vote" class="stage-overlay vote" hidden>
+        <div class="vote-head">
+          <p id="vote-title" class="overlay-title"></p>
+          <div class="ring ring-small">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <circle class="ring-track" cx="50" cy="50" r="45" />
+              <circle id="vote-progress" class="ring-progress" cx="50" cy="50" r="45" pathLength="100" />
+            </svg>
+            <span id="vote-seconds" class="ring-number"></span>
+          </div>
+        </div>
+        <div id="vote-cards" class="vote-cards"></div>
       </div>
     </div>
 
