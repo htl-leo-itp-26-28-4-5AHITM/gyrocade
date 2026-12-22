@@ -35,7 +35,7 @@ app.get('/', (req, res) => {
 });
 app.get('/play', (_req, res) => res.sendFile(path.join(PUBLIC, 'controller', 'index.html')));
 app.get('/api/info', async (_req, res) => {
-  res.json({ ...join, wifi: PUBLIC_URL ? null : await getWifiName() });
+  res.json({ ...join, online: Boolean(PUBLIC_URL), wifi: PUBLIC_URL ? null : await getWifiName() });
 });
 app.use(express.static(PUBLIC));
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules', 'three')));

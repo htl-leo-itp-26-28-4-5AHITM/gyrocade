@@ -231,6 +231,10 @@ button {
   font-weight: 600;
 }
 
+.wifi[hidden] {
+  display: none;
+}
+
 .wifi svg {
   width: 18px;
   height: 18px;

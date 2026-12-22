@@ -31,6 +31,7 @@ const els = {
   qrOverlay: $('qr-overlay'),
   joinUrl: $('join-url'),
   joinUrlBig: $('join-url-big'),
+  wifiRow: $('wifi-row'),
   wifi: $('wifi'),
   playerCount: $('player-count'),
   readyCount: $('ready-count'),
@@ -570,7 +571,9 @@ function fitQr(container, maxCss) {
 window.addEventListener('resize', fitQrCodes);
 
 function renderWifi() {
-  const { wifi } = joinInfo;
+  const { joinUrl, online, wifi } = joinInfo;
+  // online (LeoCloud) phones can join from any network; before the info has loaded we don't know yet
+  els.wifiRow.hidden = !joinUrl || online;
   els.wifi.textContent = wifi ? t('lobby.wifi', { name: wifi }) : t('lobby.wifiGeneric');
 }
 
