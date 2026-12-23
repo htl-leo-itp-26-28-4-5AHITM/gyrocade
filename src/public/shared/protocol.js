@@ -3,19 +3,21 @@
 
 export const MSG = {
   // host -> server
-  HOST_HELLO: 'host:hello', // { phase? }  a reconnecting host page sends its current phase message
+  HOST_HELLO: 'host:hello', // { phase?, room?, token? }  room + token (from ROOM) get a host back into its room;
+  //                            a reconnecting host page also sends its current phase message
   // server -> host
+  ROOM: 'room', // { code, token, joinUrl, qrSvg }  the room this host screen runs, first answer to HOST_HELLO
   LOBBY: 'lobby', // { players: [{ id, name, color, device, connected }] }
   PLAYER_JOINED: 'player:joined', // { player: { id, name, color, device, connected } }
   PLAYER_LEFT: 'player:left', // { id }
   PLAYER_STATUS: 'player:status', // { id, connected, name?, device? }  phone dropped / came back within the grace time
 
   // controller -> server
-  JOIN: 'join', // { name, token?, device? }  token resumes an earlier player; device: iphone|ipad|phone|tablet|other
+  JOIN: 'join', // { room, name, token?, device? }  token resumes an earlier player; device: iphone|ipad|phone|tablet|other
   // server -> controller
   WELCOME: 'welcome', // { id, name, color, token, hostConnected }
   HOST_STATUS: 'host:status', // { connected }
-  ERROR: 'error', // { code, message }
+  ERROR: 'error', // { code, message }  lobby-full | room-not-found | room-closed; host: too-many-rooms
 
   // controller -> server: { x, y }
   // server -> host:       { id, x, y }
@@ -45,7 +47,18 @@ export const PHASE = {
   GAME: 'game',
 };
 
-export const MAX_PLAYERS = 8;
+// Room codes: 4 letters, without I and O (too easy to mistake for 1 and 0).
+export const ROOM_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+export const ROOM_CODE_LENGTH = 4;
+const ROOM_CODE = new RegExp(`^[${ROOM_LETTERS}]{${ROOM_CODE_LENGTH}}$`);
+
+// What someone typed (or a link carried) as a clean room code, null if it can't be one.
+export function parseRoomCode(text) {
+  const code = typeof text === 'string' ? text.replace(/[\s-]/g, '').toUpperCase() : '';
+  return ROOM_CODE.test(code) ? code : null;
+}
+
+export const MAX_PLAYERS = 8; // per room
 export const READY_COUNTDOWN_SECONDS = 5;
 export const VOTE_SECONDS = 15;
 export const DASH_COOLDOWN_SECONDS = 2; // the phone greys out DASH this long after a tap

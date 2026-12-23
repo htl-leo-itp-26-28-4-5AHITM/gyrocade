@@ -23,10 +23,16 @@ const lanAddresses = getLanAddresses();
 const hostIp = process.env.HOST_IP || lanAddresses[0] || 'localhost';
 const lanAddress = PUBLIC_URL ? new URL(PUBLIC_URL).host : `${hostIp}:${PORT}`; // what players type by hand: http + / are handled below
 
+// What a host screen shows for its room: the QR code opens the controller with the code filled in.
+function joinInfo(room) {
+  const joinUrl = `${PUBLIC_URL ?? `https://${lanAddress}`}/play?room=${room}`;
+  return { joinUrl, qrSvg: makeQrSvg(joinUrl) };
+}
 // What the lobby shows: the QR code points at the controller page.
 const joinUrl = PUBLIC_URL ? `${PUBLIC_URL}/play` : `https://${lanAddress}/play`;
 const join = { joinUrl, typeAddress: lanAddress, qrSvg: makeQrSvg(joinUrl) };
 
+let gameServer; // { hasRoom }, set as soon as the server below exists
 const app = express();
 app.get('/', (req, res) => {
   // A phone that typed the bare address wants the controller, not the host screen.
@@ -37,6 +43,8 @@ app.get('/play', (_req, res) => res.sendFile(path.join(PUBLIC, 'controller', 'in
 app.get('/api/info', async (_req, res) => {
   res.json({ ...join, online: Boolean(PUBLIC_URL), wifi: PUBLIC_URL ? null : await getWifiName() });
 });
+// Step 1 of joining: is there a room with this code?
+app.get('/api/rooms/:code', (req, res) => res.sendStatus(gameServer.hasRoom(req.params.code) ? 204 : 404));
 app.use(express.static(PUBLIC));
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules', 'three')));
 // self-hosted fonts: the game must work without internet (school Wi-Fi, phone hotspot)
@@ -48,7 +56,7 @@ const server = PUBLIC_URL ? createCloudServer() : createLanServer();
 
 function createCloudServer() {
   const httpServer = http.createServer(app);
-  attachGameServer(new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 16 * 1024 }));
+  gameServer = attachGameServer(new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 16 * 1024 }), { joinInfo });
   return httpServer;
 }
 
@@ -56,7 +64,7 @@ function createLanServer() {
   const certHosts = [...new Set(['localhost', '127.0.0.1', hostIp, ...lanAddresses])];
   const { key, cert } = loadOrCreateCert(path.join(ROOT, 'certs'), certHosts);
   const httpsServer = https.createServer({ key, cert }, app);
-  attachGameServer(new WebSocketServer({ server: httpsServer, path: '/ws', maxPayload: 16 * 1024 }));
+  gameServer = attachGameServer(new WebSocketServer({ server: httpsServer, path: '/ws', maxPayload: 16 * 1024 }), { joinInfo });
 
   // Browsers default to http:// when an address is typed by hand. Both protocols share one port:
   // a TLS connection starts with byte 0x16, anything else gets redirected to https.
