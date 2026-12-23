@@ -18,6 +18,8 @@ import { MIN_PLAYERS_TO_START, MINIGAMES } from './games/index.js';
 // renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment }.
 
 const RECONNECT_MS = 1000;
+const ROOMS_FULL_RETRY_MS = 10_000;
+const ROOM_KEY = 'gyrocade:host'; // sessionStorage: a reloaded page gets back into its room
 const WIFI_REFRESH_MS = 30_000;
 const ROULETTE_MS = 2600;
 const WINNER_MS = 1800;
@@ -31,6 +33,8 @@ const els = {
   qrOverlay: $('qr-overlay'),
   joinUrl: $('join-url'),
   joinUrlBig: $('join-url-big'),
+  roomCode: $('room-code'),
+  roomCodeBig: $('room-code-big'),
   wifiRow: $('wifi-row'),
   wifi: $('wifi'),
   playerCount: $('player-count'),
@@ -450,6 +454,7 @@ if (new URLSearchParams(location.search).has('diag')) {
 // --- Network ------------------------------------------------------------------
 
 let socket = null;
+let roomsFull = false; // the server refused to open another room
 
 function send(msg) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
@@ -465,12 +470,18 @@ function connect() {
     // The server forgets the phase when we reconnect, so the hello carries it (with the time left).
     const phase = { ...flow.lastPhaseMsg };
     if (typeof phase.seconds === 'number') phase.seconds = Math.max(0, (flow.endsAt - performance.now()) / 1000);
-    ws.send(JSON.stringify({ type: MSG.HOST_HELLO, phase }));
+    ws.send(JSON.stringify({ type: MSG.HOST_HELLO, phase, ...readRoom() }));
   };
 
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     switch (msg.type) {
+      case MSG.ROOM:
+        showRoom(msg);
+        break;
+      case MSG.ERROR:
+        if (msg.code === 'too-many-rooms') roomsFull = true;
+        break;
       case MSG.LOBBY: {
         const ids = new Set(msg.players.map((p) => p.id));
         for (const id of players.keys()) if (!ids.has(id)) removePlayer(id);
@@ -524,27 +535,54 @@ function connect() {
       els.banner.textContent = t('host.replaced');
       return;
     }
-    els.banner.dataset.i18n = 'host.reconnecting';
-    els.banner.textContent = t('host.reconnecting');
-    setTimeout(connect, RECONNECT_MS);
+    const text = roomsFull ? 'host.tooManyRooms' : 'host.reconnecting';
+    els.banner.dataset.i18n = text;
+    els.banner.textContent = t(text);
+    setTimeout(connect, roomsFull ? ROOMS_FULL_RETRY_MS : RECONNECT_MS);
+    roomsFull = false;
   };
 }
 
-let joinInfo = { joinUrl: null, typeAddress: '', qrSvg: '', wifi: null };
+// The room this screen runs: its code for the players, and the token that lets only this page back in.
+function showRoom({ code, token, qrSvg }) {
+  try {
+    sessionStorage.setItem(ROOM_KEY, JSON.stringify({ room: code, token }));
+  } catch {
+    // storage blocked: a reload opens a new room
+  }
+  for (const el of [els.roomCode, els.roomCodeBig]) {
+    el.replaceChildren(
+      ...[...code].map((letter) => {
+        const tile = document.createElement('span');
+        tile.textContent = letter;
+        return tile;
+      }),
+    );
+  }
+  els.qr.innerHTML = qrSvg;
+  els.qrBig.innerHTML = qrSvg;
+  fitQrCodes();
+}
+
+function readRoom() {
+  try {
+    const { room, token } = JSON.parse(sessionStorage.getItem(ROOM_KEY)) ?? {};
+    return { room, token };
+  } catch {
+    return {};
+  }
+}
+
+let joinInfo = null; // { typeAddress, online, wifi }, null before it has loaded
 let joinInfoTimer = 0;
 
 async function loadJoinInfo() {
   clearTimeout(joinInfoTimer);
   try {
     const info = await fetch('/api/info').then((r) => r.json());
-    if (info.qrSvg !== joinInfo.qrSvg) {
-      els.qr.innerHTML = info.qrSvg;
-      els.qrBig.innerHTML = info.qrSvg;
-    }
     joinInfo = info;
     for (const el of [els.joinUrl, els.joinUrlBig]) el.textContent = info.typeAddress;
     renderWifi();
-    fitQrCodes();
   } catch {
     // server restarting: try again on the next refresh
   }
@@ -571,9 +609,9 @@ function fitQr(container, maxCss) {
 window.addEventListener('resize', fitQrCodes);
 
 function renderWifi() {
-  const { joinUrl, online, wifi } = joinInfo;
+  const { online, wifi } = joinInfo ?? {};
   // online (LeoCloud) phones can join from any network; before the info has loaded we don't know yet
-  els.wifiRow.hidden = !joinUrl || online;
+  els.wifiRow.hidden = !joinInfo || online;
   els.wifi.textContent = wifi ? t('lobby.wifi', { name: wifi }) : t('lobby.wifiGeneric');
 }
 

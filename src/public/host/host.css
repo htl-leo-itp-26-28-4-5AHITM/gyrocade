@@ -204,6 +204,42 @@ button {
   display: block;
 }
 
+.room {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin: 8px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+/* one key per letter */
+.room-code {
+  display: flex;
+  gap: 8px;
+  min-height: 58px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 40px;
+  line-height: 1;
+  color: #fff;
+}
+
+.room-code span {
+  display: grid;
+  place-items: center;
+  width: 1.42em;
+  height: 1.36em;
+  border-radius: 0.24em;
+  background: linear-gradient(#1d3f63, #10233f);
+  box-shadow:
+    inset 0 0 0 0.05em var(--cyan),
+    0 0.09em 0 #067b88;
+  text-shadow: 0 0 14px rgba(0, 240, 255, 0.7);
+}
+
 .or {
   margin: 6px 0 0;
   font-size: 15px;
@@ -250,7 +286,16 @@ button {
   stroke: none;
 }
 
-/* a real sequence, so it is numbered */
+.qr-overlay .room {
+  gap: 10px;
+  font-size: 24px;
+}
+
+.qr-overlay .room-code {
+  font-size: 68px;
+}
+
+/* a real sequence, so it is numbered; only where there is plenty of room */
 .steps {
   counter-reset: step;
   list-style: none;
