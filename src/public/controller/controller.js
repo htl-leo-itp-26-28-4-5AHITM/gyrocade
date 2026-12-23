@@ -1,6 +1,6 @@
 import { detectDevice } from '/shared/device.js';
 import { bindLanguageSwitch, onLanguageChange, pick, setOwnDevice, t } from '/shared/i18n.js';
-import { DASH_COOLDOWN_SECONDS, MAX_PLAYERS, MSG, PHASE } from '/shared/protocol.js';
+import { DASH_COOLDOWN_SECONDS, MAX_PLAYERS, MSG, parseRoomCode, PHASE } from '/shared/protocol.js';
 
 const MAX_TILT_DEG = 25; // tilting this far = full speed
 const DEADZONE = 0.05;
@@ -10,6 +10,7 @@ const FLAT_THRESHOLD = 0.4; // tilted less than ~24° from flat: too flat to cha
 const FIRST_GRIP_THRESHOLD = 0.25; // ~15°: enough to pick the first grip (iPads are held flat-ish)
 const TURN_CONFIRM_MS = 500; // a new grip must hold this long before the axes switch
 const RECONNECT_MS = 1500;
+const ROOM_RETRY_MS = 30_000; // after a server restart the host page needs a moment to reopen the room
 const SENSOR_WAIT_MS = 1500; // no orientation reading by then: the device has no usable sensor
 const NAME_KEY = 'gyrocade:name';
 const TOKEN_KEY = 'gyrocade:token'; // sessionStorage: survives a reload, not a new tab
@@ -19,6 +20,12 @@ const $ = (id) => document.getElementById(id);
 const els = {
   joinScreen: $('join-screen'),
   joinForm: $('join-form'),
+  roomStep: $('room-step'),
+  room: $('room'),
+  roomNext: $('room-next'),
+  nameStep: $('name-step'),
+  changeRoom: $('change-room'),
+  chosenRoom: $('chosen-room'),
   name: $('name'),
   joinError: $('join-error'),
   playScreen: $('play-screen'),
@@ -58,6 +65,8 @@ const state = {
   sendLoopRunning: false,
   wakeLock: null,
   status: null, // [state, i18n key] of the connection status, re-rendered on language change
+  room: null, // room code
+  joinedAt: null, // last time we were in the room (performance.now()), null before the first welcome
   phase: { phase: PHASE.LOBBY }, // last phase message from the host
   phaseEndsAt: 0, // when the countdown / vote of the current phase ends (performance.now())
   ready: false,
@@ -68,6 +77,9 @@ const state = {
 const DEVICE = detectDevice();
 
 els.name.value = readName();
+// The QR code carries the room, so only the name is left to enter.
+els.room.value = parseRoomCode(new URLSearchParams(location.search).get('room')) ?? '';
+showStep(els.room.value ? 'name' : 'room');
 setOwnDevice(DEVICE); // also translates the page
 bindLanguageSwitch($('lang-switch'));
 onLanguageChange(() => {
@@ -81,6 +93,8 @@ els.joinForm.addEventListener('submit', async (event) => {
     showJoinError(t('ctrl.needHttps'));
     return;
   }
+  if (!els.roomStep.hidden) return submitRoom();
+  const room = parseRoomCode(els.room.value);
   const name = els.name.value.trim();
   writeName(name);
 
@@ -97,11 +111,55 @@ els.joinForm.addEventListener('submit', async (event) => {
   document.body.classList.add('playing');
   requestWakeLock();
   state.fatal = false;
+  state.room = room;
+  state.joinedAt = null;
+  history.replaceState(null, '', `?room=${room}`); // a reload keeps the room
   connect(name);
   if (!state.sendLoopRunning) {
     state.sendLoopRunning = true;
     requestAnimationFrame(sendLoop);
   }
+});
+
+// Joining takes two steps: the room code, then the name.
+function showStep(step) {
+  els.roomStep.hidden = step !== 'room';
+  els.nameStep.hidden = step !== 'name';
+  els.chosenRoom.textContent = parseRoomCode(els.room.value) ?? '';
+}
+
+// Checks the code right away, so nobody types a name for a room that doesn't exist.
+async function submitRoom() {
+  const room = parseRoomCode(els.room.value);
+  if (!room) {
+    showJoinError(t('ctrl.roomInvalid'));
+    els.room.focus();
+    return;
+  }
+  els.roomNext.disabled = true;
+  try {
+    const response = await fetch(`/api/rooms/${room}`);
+    if (response.status === 404) {
+      showJoinError(t('ctrl.roomNotFound', { room }));
+      els.room.select();
+      return;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch {
+    showJoinError(t('ctrl.joinFailed'));
+    return;
+  } finally {
+    els.roomNext.disabled = false;
+  }
+  els.joinError.hidden = true;
+  showStep('name');
+  els.name.focus();
+}
+
+els.changeRoom.addEventListener('click', () => {
+  els.joinError.hidden = true;
+  showStep('room');
+  els.room.select();
 });
 
 els.calibrate.addEventListener('click', recalibrate);
@@ -359,13 +417,14 @@ function connect(name) {
   const ws = new WebSocket(`${protocol}://${location.host}/ws`);
   state.ws = ws;
 
-  ws.onopen = () => ws.send(JSON.stringify({ type: MSG.JOIN, name, token: readToken(), device: DEVICE }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: MSG.JOIN, room: state.room, name, token: readToken(), device: DEVICE }));
 
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     switch (msg.type) {
       case MSG.WELCOME:
         state.player = msg;
+        state.joinedAt = performance.now();
         state.sent = '';
         writeToken(msg.token);
         document.documentElement.style.setProperty('--player', msg.color);
@@ -380,12 +439,14 @@ function connect(name) {
         onPhase(msg);
         break;
       case MSG.ERROR:
-        leaveGame(msg.code === 'lobby-full' ? t('ctrl.lobbyFull', { max: MAX_PLAYERS }) : t('ctrl.joinFailed'));
+        onServerError(msg.code);
         break;
     }
   };
 
   ws.onclose = (event) => {
+    if (state.ws !== ws) return; // an older connection, already replaced by a new join
+    if (state.player) state.joinedAt = performance.now();
     state.player = null;
     if (event.code === 4002) leaveGame(t('ctrl.replaced'));
     if (state.fatal) return;
@@ -406,8 +467,26 @@ function sendLoop() {
   state.ws.send(JSON.stringify({ type: MSG.TILT, x, y }));
 }
 
+function onServerError(code) {
+  if (code === 'room-not-found') {
+    // We were in this room a moment ago: the server restarted and the host page is about to
+    // reopen it. The connection closes now and onclose tries again.
+    if (state.joinedAt !== null && performance.now() - state.joinedAt < ROOM_RETRY_MS) return;
+    showStep('room');
+    return leaveGame(t(state.joinedAt === null ? 'ctrl.roomNotFound' : 'ctrl.roomClosed', { room: state.room }));
+  }
+  if (code === 'room-closed') {
+    showStep('room');
+    return leaveGame(t('ctrl.roomClosed'));
+  }
+  leaveGame(code === 'lobby-full' ? t('ctrl.lobbyFull', { max: MAX_PLAYERS }) : t('ctrl.joinFailed'));
+}
+
 function leaveGame(message) {
   state.fatal = true;
+  state.phase = { phase: PHASE.LOBBY };
+  state.ready = false;
+  state.vote = null;
   els.playScreen.hidden = true;
   els.joinScreen.hidden = false;
   document.body.classList.remove('playing');

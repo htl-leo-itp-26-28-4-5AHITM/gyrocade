@@ -73,6 +73,16 @@ form {
   gap: 10px;
 }
 
+.step {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.step[hidden] {
+  display: none;
+}
+
 label {
   color: var(--muted);
   font-size: 17px;
@@ -95,6 +105,15 @@ input {
   font-weight: 600;
   -webkit-user-select: text;
   user-select: text;
+}
+
+.room-input {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  text-align: center;
+  text-indent: 0.3em; /* balances the space after the last letter */
+  text-transform: uppercase;
 }
 
 input::placeholder {
@@ -131,6 +150,31 @@ form button {
 
 form button:active {
   background: color-mix(in srgb, var(--cyan) 80%, #fff);
+}
+
+/* the room chosen in step 1; tapping it goes back */
+form .change-room {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 8px;
+  border: 1px solid var(--line);
+  background: var(--night-2);
+  color: var(--muted);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.change-room strong {
+  color: var(--fg);
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.change-room .change {
+  margin-left: auto;
+  color: var(--cyan);
 }
 
 .error {

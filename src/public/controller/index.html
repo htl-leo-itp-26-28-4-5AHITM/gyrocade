@@ -17,12 +17,26 @@
         <button type="button" data-lang="de">DE</button>
       </div>
       <h1 class="logo">GYRO<span>CADE</span></h1>
+      <!-- above the form: below it, it would be off screen on a phone held sideways -->
+      <p id="join-error" class="error" role="alert" hidden></p>
       <form id="join-form">
-        <label for="name" data-i18n="ctrl.name">Your name</label>
-        <input id="name" maxlength="16" autocomplete="nickname" placeholder="Player" data-i18n-placeholder="ctrl.namePlaceholder" enterkeyhint="go" />
-        <button type="submit" data-i18n="ctrl.play">Play</button>
+        <!-- step 1: the room; skipped when the QR code link carries it -->
+        <div id="room-step" class="step">
+          <label for="room" data-i18n="ctrl.room">Room code</label>
+          <input id="room" class="room-input" maxlength="8" placeholder="ABCD" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="next" />
+          <button id="room-next" type="submit" data-i18n="ctrl.next">Next</button>
+        </div>
+        <!-- step 2: the name -->
+        <div id="name-step" class="step" hidden>
+          <button id="change-room" class="change-room" type="button">
+            <span data-i18n="ctrl.room">Room code</span> <strong id="chosen-room"></strong>
+            <span class="change" data-i18n="ctrl.changeRoom">Change</span>
+          </button>
+          <label for="name" data-i18n="ctrl.name">Your name</label>
+          <input id="name" maxlength="16" autocomplete="nickname" placeholder="Player" data-i18n-placeholder="ctrl.namePlaceholder" enterkeyhint="go" />
+          <button type="submit" data-i18n="ctrl.play">Play</button>
+        </div>
       </form>
-      <p id="join-error" class="error" hidden></p>
     </main>
 
     <main id="play-screen" class="screen" hidden>

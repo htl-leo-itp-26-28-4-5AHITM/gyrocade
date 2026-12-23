@@ -56,7 +56,7 @@ export function attachGameServer(wss, { joinInfo, hostGraceMs = HOST_GRACE_MS } 
 
         case MSG.JOIN: {
           if (role) return;
-          room = rooms.get(parseRoomCode(msg.room)) ?? (msg.room ? null : [...rooms.values()].at(-1)) ?? null; // no code yet: the newest room
+          room = rooms.get(parseRoomCode(msg.room)) ?? null;
           if (!room) {
             send(ws, { type: MSG.ERROR, code: 'room-not-found', message: 'There is no room with this code.' });
             ws.close(4004, 'Room not found');
