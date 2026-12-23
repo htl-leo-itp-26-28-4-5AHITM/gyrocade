@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gyrocade</title>
+    <script>
+      // iPadOS pretends to be a Mac, so the server can't send it to the controller. Macs have no touch.
+      if (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) location.replace('/play');
+    </script>
+    <link rel="stylesheet" href="/shared/theme.css" />
+    <link rel="stylesheet" href="/start/start.css" />
+    <script type="module" src="/start/start.js"></script>
+  </head>
+  <body>
+    <div id="lang-switch" class="lang-switch" role="group" aria-label="Language / Sprache">
+      <button type="button" data-lang="en">EN</button>
+      <button type="button" data-lang="de">DE</button>
+    </div>
+    <main>
+      <h1 class="logo">GYRO<span>CADE</span></h1>
+      <nav class="choices">
+        <a class="choice host" href="/host">
+          <svg viewBox="0 0 64 48" aria-hidden="true">
+            <rect x="6" y="4" width="52" height="32" rx="3" />
+            <path d="M22 44h20M32 36v8" />
+            <circle cx="25" cy="21" r="4.5" /><circle cx="39" cy="17" r="4.5" />
+          </svg>
+          <span class="choice-title" data-i18n="start.host"></span>
+          <span class="choice-text" data-i18n="start.hostText"></span>
+        </a>
+        <a class="choice join" href="/play">
+          <svg viewBox="0 0 64 48" aria-hidden="true">
+            <rect x="10" y="12" width="44" height="24" rx="4" />
+            <circle cx="32" cy="24" r="4.5" />
+            <path d="M4 18v12M60 18v12" />
+          </svg>
+          <span class="choice-title" data-i18n="start.join"></span>
+          <span class="choice-text" data-i18n="start.joinText"></span>
+        </a>
+      </nav>
+    </main>
+  </body>
+</html>

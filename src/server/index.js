@@ -28,24 +28,27 @@ function joinInfo(room) {
   const joinUrl = `${PUBLIC_URL ?? `https://${lanAddress}`}/play?room=${room}`;
   return { joinUrl, qrSvg: makeQrSvg(joinUrl) };
 }
-// What the lobby shows: the QR code points at the controller page.
-const joinUrl = PUBLIC_URL ? `${PUBLIC_URL}/play` : `https://${lanAddress}/play`;
-const join = { joinUrl, typeAddress: lanAddress, qrSvg: makeQrSvg(joinUrl) };
+
+const isMobile = (req) => MOBILE.test(req.get('user-agent') ?? '');
 
 let gameServer; // { hasRoom }, set as soon as the server below exists
 const app = express();
 app.get('/', (req, res) => {
-  // A phone that typed the bare address wants the controller, not the host screen.
-  if (MOBILE.test(req.get('user-agent') ?? '')) return res.redirect('/play');
+  // Laptops choose between hosting and joining. Phones and tablets can only join.
+  if (isMobile(req)) return res.redirect('/play');
+  res.sendFile(path.join(PUBLIC, 'start', 'index.html'));
+});
+app.get('/host', (req, res) => {
+  if (isMobile(req)) return res.redirect('/play');
   res.sendFile(path.join(PUBLIC, 'host', 'index.html'));
 });
 app.get('/play', (_req, res) => res.sendFile(path.join(PUBLIC, 'controller', 'index.html')));
 app.get('/api/info', async (_req, res) => {
-  res.json({ ...join, online: Boolean(PUBLIC_URL), wifi: PUBLIC_URL ? null : await getWifiName() });
+  res.json({ typeAddress: lanAddress, online: Boolean(PUBLIC_URL), wifi: PUBLIC_URL ? null : await getWifiName() });
 });
 // Step 1 of joining: is there a room with this code?
 app.get('/api/rooms/:code', (req, res) => res.sendStatus(gameServer.hasRoom(req.params.code) ? 204 : 404));
-app.use(express.static(PUBLIC));
+app.use(express.static(PUBLIC, { index: false, redirect: false }));
 app.use('/vendor/three', express.static(path.join(ROOT, 'node_modules', 'three')));
 // self-hosted fonts: the game must work without internet (school Wi-Fi, phone hotspot)
 app.use('/vendor/fonts', express.static(path.join(ROOT, 'node_modules', '@fontsource')));

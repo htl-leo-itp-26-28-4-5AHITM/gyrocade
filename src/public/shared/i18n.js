@@ -6,6 +6,11 @@ export const LANGUAGES = ['en', 'de'];
 
 const STRINGS = {
   en: {
+    // start page
+    'start.host': 'Host',
+    'start.hostText': 'Open a room and show the game on this screen',
+    'start.join': 'Join',
+    'start.joinText': 'Enter a room code and play along',
     // host lobby
     'lobby.joinTitle': 'Join the game',
     'lobby.orType': 'or type in your browser',
@@ -100,6 +105,10 @@ const STRINGS = {
     'device.mixed': 'phone or tablet',
   },
   de: {
+    'start.host': 'Host',
+    'start.hostText': 'Raum öffnen und das Spiel auf diesem Bildschirm zeigen',
+    'start.join': 'Beitreten',
+    'start.joinText': 'Raumcode eingeben und mitspielen',
     'lobby.joinTitle': 'Mitspielen',
     'lobby.orType': 'oder im Browser eingeben',
     'lobby.roomCode': 'Raumcode',
