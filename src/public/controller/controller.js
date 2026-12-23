@@ -55,6 +55,8 @@ const state = {
   neutral: null, // { pitch, roll }, null while (re)calibrating
   calibration: null, // { until, pitch, roll, count } while averaging the neutral position
   grip: null, // how the device is held: 0/90/180/270 like SCREEN_AXES, null = not known yet
+  gripScreen: null, // screen rotation that goes with the grip, see rememberScreen()
+  regrip: false, // take the next clear reading as the new grip
   gripCandidate: null,
   gripSince: 0,
   turnedSince: false, // the other axis was clearly up since the grip was set (device turned in-plane)
@@ -113,6 +115,7 @@ els.joinForm.addEventListener('submit', async (event) => {
   state.fatal = false;
   state.room = room;
   state.joinedAt = null;
+  state.grip = null; // the phone was probably held upright for typing: start over
   history.replaceState(null, '', `?room=${room}`); // a reload keeps the room
   connect(name);
   if (!state.sendLoopRunning) {
@@ -162,7 +165,10 @@ els.changeRoom.addEventListener('click', () => {
   els.room.select();
 });
 
-els.calibrate.addEventListener('click', recalibrate);
+els.calibrate.addEventListener('click', () => {
+  state.regrip = true; // also the way out if the grip was ever recognised wrongly
+  recalibrate();
+});
 
 // --- Motion -------------------------------------------------------------------
 
@@ -247,6 +253,13 @@ function onOrientation(event) {
   renderDot();
 }
 
+// Held sideways, the way the controller is meant to be used. Turning the phone like a steering
+// wheel past 45° looks like "now held upright" to gravity and to the browser. Once the device is
+// held sideways, upright is therefore never taken as a new grip, and during a game no other
+// grip is either: hard steering must not turn the picture or swap the axes.
+const isSideways = (angle) => (angle % 180 === 0) !== naturalPortrait();
+const gripLocked = () => state.phase.phase === PHASE.GAME && state.grip !== null && isSideways(state.grip);
+
 // Works out from gravity which way the device is held. Returns true when that changed.
 // Lying flat tells nothing, and a new grip has to be clear and steady before it counts,
 // so steering hard never flips the axes.
@@ -264,10 +277,23 @@ function updateGrip(upX, upY, now) {
     setGrip(angle);
     return true;
   }
+  if (state.regrip) {
+    // Recalibrate was tapped: take the current grip as it is
+    state.regrip = false;
+    if (angle === state.grip) return false;
+    setGrip(angle);
+    return true;
+  }
+  if (gripLocked()) {
+    state.gripCandidate = null;
+    state.turnedSince = false; // steering is not turning the device around
+    return false;
+  }
   const clear = Math.max(ax, ay) >= Math.min(ax, ay) * 1.5;
   if (clear && angle % 180 !== state.grip % 180) state.turnedSince = true;
   const opposite = Math.abs(angle - state.grip) === 180;
-  if (angle === state.grip || !clear || (opposite && !state.turnedSince)) {
+  const upright = isSideways(state.grip) && !isSideways(angle);
+  if (angle === state.grip || !clear || upright || (opposite && !state.turnedSince)) {
     state.gripCandidate = null;
     return false;
   }
@@ -285,16 +311,26 @@ function setGrip(angle) {
   state.grip = angle;
   state.gripCandidate = null;
   state.turnedSince = false;
+  rememberScreen();
+}
+
+// Which screen rotation belongs to the current grip, noted while the two agree. If the browser
+// flips to the opposite landscape during a game, the picture is turned back by this.
+function rememberScreen() {
+  const screenRotation = screenAngle();
+  state.gripScreen = screenRotation % 180 === state.grip % 180 ? screenRotation : null;
 }
 
 // The OS turned the screen to the opposite side (rotation lock off): it measured the turn with
 // its own sensors, so follow it even if the device is held too flat for us to see the turn.
 function onScreenTurn() {
   const screenRotation = screenAngle();
-  if (state.grip !== null && Math.abs(screenRotation - state.grip) === 180) {
+  if (state.grip !== null && !gripLocked() && Math.abs(screenRotation - state.grip) === 180) {
     setGrip(screenRotation);
     state.smoothedAt = null;
     recalibrate();
+  } else if (state.grip !== null && !gripLocked()) {
+    rememberScreen();
   }
   applyLayout();
 }
@@ -348,6 +384,7 @@ function applyLayout() {
   const screenRotation = screenAngle();
   const grip = state.hasGyro ? gripAngle() : screenRotation;
   state.rotation = grip % 180 !== screenRotation % 180 ? (grip - screenRotation + 360) % 360 : 0;
+  if (gripLocked() && state.gripScreen !== null && Math.abs(screenRotation - state.gripScreen) === 180) state.rotation = 180;
   const turned = state.rotation % 180 !== 0;
   const width = turned ? window.innerHeight : window.innerWidth;
   const height = turned ? window.innerWidth : window.innerHeight;
@@ -531,6 +568,8 @@ function onPhase(msg) {
     else if (state.vote) send({ type: MSG.VOTE, game: state.vote });
   }
   renderPhase();
+  // the grip lock starts and ends with a game
+  if (previous !== msg.phase) applyLayout();
 }
 
 function renderPhase() {
