@@ -47,6 +47,8 @@ export function createSound(root) {
   let context = null;
   let output = null; // { master, music, effects } gain nodes
   let noiseBuffer = null;
+  let applause = null; // AudioBuffer, made on first use
+  let rumble = null; // { gain, filter } of the rolling sound
   let place = null; // playlist that should be playing
   let current = null; // { place, track, element, fadeOut }
   let quietAt = 0; // when the last track has faded enough for the next one
@@ -219,6 +221,41 @@ export function createSound(root) {
   const melody = (semitones, step, options) =>
     semitones.forEach((n, i) => tone({ from: note(n), ...options, delay: (options.delayAll ?? 0) + i * step }));
 
+  // About three seconds of a clapping crowd: many short bursts of noise, dense at first.
+  function makeApplause() {
+    const rate = context.sampleRate;
+    const buffer = context.createBuffer(1, rate * 3.2, rate);
+    const out = buffer.getChannelData(0);
+    for (let i = 0; i < 420; i++) {
+      const at = Math.random() ** 1.3 * 2.9;
+      const start = Math.floor(at * rate);
+      const loudness = (0.12 + Math.random() * 0.2) * Math.min(1, at * 6) * (1 - at / 3.1);
+      const length = Math.floor(rate * (0.012 + Math.random() * 0.02));
+      for (let n = 0; n < length; n++) out[start + n] += (Math.random() * 2 - 1) * loudness * Math.exp((-5 * n) / length);
+    }
+    return buffer;
+  }
+
+  // The balls rolling on the track, as one continuous rumble. speed: 0 (silent) .. 1.
+  function rolling(speed) {
+    if (!running() || (!rumble && speed === 0)) return;
+    if (!rumble) {
+      const source = context.createBufferSource();
+      source.buffer = noiseBuffer;
+      source.loop = true;
+      const filter = context.createBiquadFilter();
+      filter.type = 'lowpass';
+      const gain = context.createGain();
+      gain.gain.value = 0;
+      source.connect(filter).connect(gain).connect(output.effects);
+      source.start();
+      rumble = { gain, filter };
+    }
+    const level = clamp(speed, 0, 1);
+    rumble.gain.gain.setTargetAtTime(level ** 1.5 * 0.16, context.currentTime, 0.12);
+    rumble.filter.frequency.setTargetAtTime(90 + level * 420, context.currentTime, 0.12);
+  }
+
   // --- Effects ----------------------------------------------------------------------------
 
   const EFFECTS = {
@@ -247,11 +284,118 @@ export function createSound(root) {
       tone({ from: 260 + strength * 220, to: 90, length: 0.09 + strength * 0.08, volume: 0.18 + strength * 0.4 });
       noise({ from: 1800 + strength * 3000, to: 500, length: 0.06 + strength * 0.08, volume: 0.1 + strength * 0.3 });
     },
+    wall: (strength) => {
+      tone({ from: 170 + strength * 60, to: 70, length: 0.14, volume: 0.16 + strength * 0.3, type: 'sine' });
+      tone({ from: 1250, to: 1180, length: 0.18, volume: 0.03 + strength * 0.07 }); // the neon tube rings
+    },
+    // a ball falling in from above: a whistle going down, then the impact (land)
+    // Both swell up and are cut off by the impact, about 0.65 s later.
+    drop: () => {
+      tone({ from: 1500, to: 240, length: 0.07, attack: 0.58, volume: 0.13, type: 'sine' });
+      noise({ from: 3200, to: 500, length: 0.07, attack: 0.58, volume: 0.22, filter: 'bandpass', q: 1.2 });
+    },
+    // click, deep punch and a glassy ring in the player's pitch; the small bounces after it are softer
+    land: (strength) => {
+      const deep = strength ** 1.5;
+      noise({ from: 5200, to: 900, length: 0.03, volume: 0.1 + deep * 0.25, attack: 0.001 });
+      tone({ from: 230, to: 44, length: 0.12 + deep * 0.68, volume: 0.12 + deep * 0.6, type: 'sine', attack: 0.002 });
+      tone({ from: note(3), length: 0.15 + deep * 0.85, volume: 0.06 + deep * 0.14, type: 'sine', attack: 0.002 });
+      tone({ from: note(3) * 2.76, length: 0.08 + deep * 0.3, volume: 0.03 + deep * 0.05, type: 'sine', attack: 0.001 });
+      if (strength > 0.6) noise({ from: 420, to: 60, length: 0.7, volume: 0.24, attack: 0.02 }); // rumble of the floor
+    },
+    // both games
+    count: () => tone({ from: note(-5), length: 0.16, volume: 0.32, type: 'square' }),
+    go: () => {
+      tone({ from: note(7), length: 0.5, volume: 0.3, type: 'square' });
+      tone({ from: note(12), length: 0.5, volume: 0.2, type: 'sawtooth' });
+    },
+    win: () => {
+      melody([0, 4, 7, 12, 7, 12, 16], 0.11, { length: 0.3, volume: 0.24, type: 'sawtooth' });
+      melody([-12, -5, 0], 0.25, { length: 0.5, volume: 0.25 });
+    },
+    applause: () => {
+      applause ??= makeApplause();
+      const source = context.createBufferSource();
+      source.buffer = applause;
+      const filter = context.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 1700;
+      filter.Q.value = 0.5;
+      const gain = context.createGain();
+      gain.gain.value = 0.9;
+      source.connect(filter).connect(gain).connect(output.effects);
+      source.start();
+    },
+    place: (strength) => {
+      tone({ from: note(-5 + Math.round(strength * 12)), length: 0.2, volume: 0.24, type: 'square' });
+      noise({ from: 1600, to: 500, length: 0.06, volume: 0.14 });
+    },
+    score: (strength) => tone({ from: note(7 + Math.round(strength * 7)), length: 0.06, volume: 0.2, type: 'square' }),
+    // Knockout Arena
+    dash: () => {
+      noise({ from: 500, to: 4200, length: 0.2, volume: 0.32, filter: 'bandpass', q: 1.5 });
+      tone({ from: 180, to: 620, length: 0.16, volume: 0.16, type: 'sawtooth' });
+    },
+    dashHit: (strength) => {
+      tone({ from: 420, to: 55, length: 0.3, volume: 0.5, type: 'sawtooth' });
+      noise({ from: 5200, to: 300, length: 0.22, volume: 0.3 + strength * 0.25 });
+    },
+    // pushed off by someone, much harder than just rolling off (fall)
+    knockout: () => {
+      noise({ from: 3000, to: 200, length: 0.25, volume: 0.4 });
+      tone({ from: 980, to: 60, length: 0.7, volume: 0.28, type: 'sawtooth' });
+      tone({ from: 120, to: 40, length: 0.4, volume: 0.4, type: 'sine' });
+    },
+    point: () => melody([12, 19], 0.07, { length: 0.16, volume: 0.22, type: 'square', delayAll: 0.25 }),
+    doubleKnockout: () => melody([0, 7, 12, 16, 19], 0.06, { length: 0.28, volume: 0.24, type: 'sawtooth', delayAll: 0.35 }),
+    edge: () => {
+      for (const delay of [0, 0.09]) tone({ from: note(15), to: note(13), length: 0.05, volume: 0.12, delay });
+    },
+    suddenDeath: () => {
+      for (const delay of [0, 0.45]) tone({ from: note(-14), to: note(-15), length: 0.4, volume: 0.36, type: 'sawtooth', delay });
+      tone({ from: note(-2), to: note(10), length: 1.1, volume: 0.14, type: 'sawtooth' });
+    },
+    fall: () => tone({ from: 760, to: 70, length: 0.85, volume: 0.26 }),
+    shrink: () => {
+      for (const delay of [0, 0.28, 0.56]) tone({ from: note(2), to: note(-2), delay, length: 0.2, volume: 0.2, type: 'sawtooth' });
+    },
+    collapse: () => {
+      noise({ from: 420, to: 60, length: 1.6, volume: 0.6, attack: 0.05 });
+      tone({ from: 95, to: 32, length: 1.5, volume: 0.45, type: 'sawtooth' });
+    },
+    roundEnd: () => melody([0, 7, 12], 0.12, { length: 0.35, volume: 0.24, type: 'square' }),
+    // Neon Race
+    boost: () => {
+      noise({ from: 700, to: 6000, length: 0.35, volume: 0.22, filter: 'bandpass', q: 1.2 });
+      tone({ from: 220, to: 880, length: 0.3, volume: 0.16, type: 'sawtooth' });
+    },
+    bumper: (strength) => {
+      tone({ from: 340, to: 1150, length: 0.12, volume: 0.18 + strength * 0.24, type: 'square' });
+      tone({ from: 1700, to: 1500, length: 0.2, volume: 0.1 + strength * 0.1 });
+    },
+    slider: (strength) => {
+      tone({ from: 130, to: 75, length: 0.24, volume: 0.24 + strength * 0.3, type: 'sawtooth' });
+      noise({ from: 1300, to: 300, length: 0.16, volume: 0.14 + strength * 0.2 });
+    },
+    overtake: () => {
+      noise({ from: 900, to: 3600, length: 0.16, volume: 0.16, filter: 'bandpass', q: 2 });
+      tone({ from: note(3), to: note(10), length: 0.1, volume: 0.14 });
+    },
+    leader: () => melody([7, 14], 0.07, { length: 0.16, volume: 0.22, type: 'square' }),
+    warp: () => {
+      tone({ from: 160, to: 1400, length: 0.4, volume: 0.18, type: 'sine' });
+      tone({ from: 165, to: 1430, length: 0.4, volume: 0.12 });
+    },
+    obstacle: (strength) => {
+      tone({ from: 520 + strength * 260, to: 160, length: 0.16, volume: 0.14 + strength * 0.28, type: 'square' });
+      noise({ from: 2600, to: 400, length: 0.1, volume: 0.1 + strength * 0.25 });
+    },
+    finish: () => melody([7, 11, 14, 19], 0.07, { length: 0.25, volume: 0.24, type: 'square' }),
   };
   // Shortest time in seconds between two of a kind.
-  const GAPS = { hit: 0.05 };
+  const GAPS = { hit: 0.05, wall: 0.07, obstacle: 0.06, bumper: 0.06, slider: 0.08, land: 0.05, drop: 0.3, boost: 0.15, edge: 0.3, overtake: 0.35, leader: 0.6, warp: 0.2 };
   // Repeated effects sound a little different every time: up to this many semitones up or down.
-  const JITTER = { hit: 2 };
+  const JITTER = { hit: 2, wall: 2, obstacle: 2, bumper: 1.5, slider: 1.5, land: 0.4, drop: 0.5, dash: 1, dashHit: 1.5, fall: 1, knockout: 1, boost: 1, overtake: 0.7, warp: 0.7 };
 
   // strength: 0..1, how hard a hit was. player: the effect gets this player's own pitch.
   function play(name, { strength = 1, player } = {}) {
@@ -307,7 +451,7 @@ export function createSound(root) {
 
   build();
   render();
-  return { play, music, tempo, toggleMute };
+  return { play, music, tempo, rolling, toggleMute };
 }
 
 function readSettings() {

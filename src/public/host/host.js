@@ -115,6 +115,7 @@ let minigame = null; // MINIGAMES entry that is running, for rematches
 function startGame(create) {
   game?.dispose();
   game = create({ stage, environment, sound });
+  sound.rolling(0);
   if (game.kind !== 'arena') sound.music(minigame.id, { fresh: true });
   renderer.toneMappingExposure = game.exposure ?? 1;
   for (const player of players.values()) game.addPlayer(player);
