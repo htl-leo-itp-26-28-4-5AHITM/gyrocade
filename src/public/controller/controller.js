@@ -100,6 +100,7 @@ els.joinForm.addEventListener('submit', async (event) => {
   const name = els.name.value.trim();
   writeName(name);
 
+  lockLandscape(); // needs the tap as well, so before anything that waits
   // iOS: the permission prompt must be triggered directly by this tap.
   const motionOk = await enableMotion();
   if (!motionOk) setMotionHint('ctrl.noMotion');
@@ -524,6 +525,7 @@ function leaveGame(message) {
   state.phase = { phase: PHASE.LOBBY };
   state.ready = false;
   state.vote = null;
+  unlockOrientation();
   els.playScreen.hidden = true;
   els.joinScreen.hidden = false;
   document.body.classList.remove('playing');
@@ -648,6 +650,24 @@ setInterval(() => {
 }, 250);
 
 // --- Misc ---------------------------------------------------------------------
+
+// Android can keep the browser from turning at all, but only in fullscreen. Safari can't do
+// either on iPhones and iPads: there applyLayout() turns the picture back instead.
+async function lockLandscape() {
+  if (!/Android/.test(navigator.userAgent)) return;
+  try {
+    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await screen.orientation.lock('landscape');
+  } catch {
+    // not supported or refused: the layout still follows the grip
+  }
+}
+
+function unlockOrientation() {
+  if (!/Android/.test(navigator.userAgent)) return;
+  screen.orientation?.unlock?.();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
 
 async function requestWakeLock() {
   try {
