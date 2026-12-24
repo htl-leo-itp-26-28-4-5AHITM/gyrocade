@@ -557,16 +557,103 @@ kbd {
   display: none;
 }
 
-@keyframes hint-breathe {
-  50% {
-    opacity: 0.6;
-  }
+/* --- Sound controls ------------------------------------------------------------------ */
+
+.sound {
+  position: absolute;
+  right: 20px;
+  bottom: 18px;
+  z-index: 3; /* reachable during the vote, too */
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .stage-hint {
-    animation: none;
-  }
+.sound-mute {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(7, 5, 26, 0.78);
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.sound-mute svg {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sound-mute .speaker {
+  fill: currentColor;
+}
+
+.sound .off,
+.sound.muted .on {
+  display: none;
+}
+
+.sound.muted .off {
+  display: inline;
+}
+
+.sound.muted .sound-mute {
+  color: var(--amber);
+}
+
+.sound-sliders {
+  display: flex;
+  gap: 18px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(7, 5, 26, 0.9);
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.15s,
+    visibility 0.15s;
+}
+
+.sound:hover .sound-sliders,
+.sound:focus-within .sound-sliders {
+  opacity: 1;
+  visibility: visible;
+}
+
+.sound-sliders label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.sound-sliders input {
+  width: 96px;
+  accent-color: var(--cyan);
+}
+
+.sound-blocked {
+  padding: 9px 14px;
+  border-left: 4px solid var(--amber);
+  border-radius: 8px;
+  background: rgba(7, 5, 26, 0.9);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.sound-blocked[hidden],
+.sound:hover .sound-blocked {
+  display: none;
 }
 
 /* --- QR overlay (Q) ------------------------------------------------------------------ */

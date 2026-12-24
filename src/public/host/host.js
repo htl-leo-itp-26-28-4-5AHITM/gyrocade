@@ -10,12 +10,13 @@ import { bindLanguageSwitch, deviceWord, onLanguageChange, pick, t, translatePag
 import { MAX_PLAYERS, MSG, PHASE, READY_COUNTDOWN_SECONDS, VOTE_SECONDS } from '/shared/protocol.js';
 import { createArena } from './games/arena.js';
 import { MIN_PLAYERS_TO_START, MINIGAMES } from './games/index.js';
+import { createSound } from './sound.js';
 
 // Host screen: owns the renderer, the server connection and the lobby panel, and runs one game
 // at a time. Lobby flow: players join (arena toy) -> everyone taps READY on their phone ->
 // short countdown -> phones vote for a minigame (tie: roulette) -> the minigame runs.
 // A game is { kind, scene, camera, background?, bloom, exposure?, over?, addPlayer, removePlayer,
-// renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment }.
+// renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment, sound }.
 
 const RECONNECT_MS = 1000;
 const ROOMS_FULL_RETRY_MS = 10_000;
@@ -55,6 +56,7 @@ const els = {
 
 translatePage();
 bindLanguageSwitch($('lang-switch'));
+const sound = createSound($('sound'));
 
 // Canvas textures (ball initials, track signs) are drawn once, so the display font has to be
 // there first. Without it (offline cache miss) they fall back to a system font after a moment.
@@ -111,7 +113,8 @@ let minigame = null; // MINIGAMES entry that is running, for rematches
 
 function startGame(create) {
   game?.dispose();
-  game = create({ stage, environment });
+  game = create({ stage, environment, sound });
+  if (game.kind !== 'arena') sound.music(minigame.id, { fresh: true });
   renderer.toneMappingExposure = game.exposure ?? 1;
   for (const player of players.values()) game.addPlayer(player);
 
@@ -163,6 +166,7 @@ function setPhase(msg) {
 function enterLobby() {
   for (const p of players.values()) p.ready = false;
   flow.votes.clear();
+  sound.music('lobby');
   setPhase({ phase: PHASE.LOBBY });
   renderOverlays();
   renderPanel();
@@ -189,6 +193,7 @@ function startVote() {
   if (flow.options.length === 0) return enterLobby();
   flow.votes.clear();
   flow.endsAt = performance.now() + VOTE_SECONDS * 1000;
+  sound.music('vote');
   setPhase({
     phase: PHASE.VOTE,
     seconds: VOTE_SECONDS,
@@ -427,6 +432,7 @@ onLanguageChange(() => {
 // --- Loop ---------------------------------------------------------------------
 
 startGame(createArena);
+sound.music('lobby');
 renderPanel();
 
 const timer = new THREE.Timer();
@@ -626,6 +632,9 @@ window.addEventListener('keydown', (event) => {
       els.lobby.hidden = !els.lobby.hidden;
       renderStageHint();
       fitQrCodes();
+      break;
+    case 'm':
+      sound.toggleMute();
       break;
     case 'f':
       if (document.fullscreenElement) document.exitFullscreen();

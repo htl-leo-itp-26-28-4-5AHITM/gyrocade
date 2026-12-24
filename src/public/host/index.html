@@ -52,6 +52,22 @@
         </div>
         <div id="vote-cards" class="vote-cards"></div>
       </div>
+
+      <!-- Sound: button and M mute, the sliders open on hover or focus -->
+      <div id="sound" class="sound">
+        <span class="sound-blocked" data-i18n="sound.blocked" hidden></span>
+        <div class="sound-sliders">
+          <label><span data-i18n="sound.music"></span><input type="range" min="0" max="100" data-volume="music" /></label>
+          <label><span data-i18n="sound.effects"></span><input type="range" min="0" max="100" data-volume="effects" /></label>
+        </div>
+        <button type="button" class="sound-mute">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="speaker" d="M3 9v6h4l5 4V5L7 9z" />
+            <path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+            <path class="off" d="M16 9.5l5 5M21 9.5l-5 5" />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <aside id="lobby" class="lobby">
