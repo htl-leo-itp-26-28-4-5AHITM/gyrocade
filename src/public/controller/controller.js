@@ -1,6 +1,6 @@
 import { detectDevice } from '/shared/device.js';
-import { bindLanguageSwitch, onLanguageChange, setOwnDevice, t } from '/shared/i18n.js';
-import { DASH_COOLDOWN_SECONDS, MAX_PLAYERS, MSG, PHASE } from '/shared/protocol.js';
+import { bindLanguageSwitch, onLanguageChange, pick, setOwnDevice, t } from '/shared/i18n.js';
+import { DASH_COOLDOWN_SECONDS, MAX_PLAYERS, MSG, parseRoomCode, PHASE } from '/shared/protocol.js';
 
 const MAX_TILT_DEG = 25; // tilting this far = full speed
 const DEADZONE = 0.05;
@@ -10,6 +10,7 @@ const FLAT_THRESHOLD = 0.4; // tilted less than ~24° from flat: too flat to cha
 const FIRST_GRIP_THRESHOLD = 0.25; // ~15°: enough to pick the first grip (iPads are held flat-ish)
 const TURN_CONFIRM_MS = 500; // a new grip must hold this long before the axes switch
 const RECONNECT_MS = 1500;
+const ROOM_RETRY_MS = 30_000; // after a server restart the host page needs a moment to reopen the room
 const SENSOR_WAIT_MS = 1500; // no orientation reading by then: the device has no usable sensor
 const NAME_KEY = 'gyrocade:name';
 const TOKEN_KEY = 'gyrocade:token'; // sessionStorage: survives a reload, not a new tab
@@ -19,6 +20,12 @@ const $ = (id) => document.getElementById(id);
 const els = {
   joinScreen: $('join-screen'),
   joinForm: $('join-form'),
+  roomStep: $('room-step'),
+  room: $('room'),
+  roomNext: $('room-next'),
+  nameStep: $('name-step'),
+  changeRoom: $('change-room'),
+  chosenRoom: $('chosen-room'),
   name: $('name'),
   joinError: $('join-error'),
   playScreen: $('play-screen'),
@@ -31,6 +38,9 @@ const els = {
   calibrate: $('calibrate'),
   ready: $('ready'),
   dash: $('dash'),
+  vote: $('vote'),
+  voteOptions: $('vote-options'),
+  voteStatus: $('vote-status'),
 };
 
 const state = {
@@ -45,6 +55,8 @@ const state = {
   neutral: null, // { pitch, roll }, null while (re)calibrating
   calibration: null, // { until, pitch, roll, count } while averaging the neutral position
   grip: null, // how the device is held: 0/90/180/270 like SCREEN_AXES, null = not known yet
+  gripScreen: null, // screen rotation that goes with the grip, see rememberScreen()
+  regrip: false, // take the next clear reading as the new grip
   gripCandidate: null,
   gripSince: 0,
   turnedSince: false, // the other axis was clearly up since the grip was set (device turned in-plane)
@@ -55,15 +67,21 @@ const state = {
   sendLoopRunning: false,
   wakeLock: null,
   status: null, // [state, i18n key] of the connection status, re-rendered on language change
+  room: null, // room code
+  joinedAt: null, // last time we were in the room (performance.now()), null before the first welcome
   phase: { phase: PHASE.LOBBY }, // last phase message from the host
-  phaseEndsAt: 0, // when the countdown of the current phase ends (performance.now())
+  phaseEndsAt: 0, // when the countdown / vote of the current phase ends (performance.now())
   ready: false,
+  vote: null, // id of the minigame this phone voted for
   dashReadyAt: 0, // performance.now() when DASH can be tapped again
 };
 
 const DEVICE = detectDevice();
 
 els.name.value = readName();
+// The QR code carries the room, so only the name is left to enter.
+els.room.value = parseRoomCode(new URLSearchParams(location.search).get('room')) ?? '';
+showStep(els.room.value ? 'name' : 'room');
 setOwnDevice(DEVICE); // also translates the page
 bindLanguageSwitch($('lang-switch'));
 onLanguageChange(() => {
@@ -77,9 +95,12 @@ els.joinForm.addEventListener('submit', async (event) => {
     showJoinError(t('ctrl.needHttps'));
     return;
   }
+  if (!els.roomStep.hidden) return submitRoom();
+  const room = parseRoomCode(els.room.value);
   const name = els.name.value.trim();
   writeName(name);
 
+  lockLandscape(); // needs the tap as well, so before anything that waits
   // iOS: the permission prompt must be triggered directly by this tap.
   const motionOk = await enableMotion();
   if (!motionOk) setMotionHint('ctrl.noMotion');
@@ -93,6 +114,10 @@ els.joinForm.addEventListener('submit', async (event) => {
   document.body.classList.add('playing');
   requestWakeLock();
   state.fatal = false;
+  state.room = room;
+  state.joinedAt = null;
+  state.grip = null; // the phone was probably held upright for typing: start over
+  history.replaceState(null, '', `?room=${room}`); // a reload keeps the room
   connect(name);
   if (!state.sendLoopRunning) {
     state.sendLoopRunning = true;
@@ -100,7 +125,51 @@ els.joinForm.addEventListener('submit', async (event) => {
   }
 });
 
-els.calibrate.addEventListener('click', recalibrate);
+// Joining takes two steps: the room code, then the name.
+function showStep(step) {
+  els.roomStep.hidden = step !== 'room';
+  els.nameStep.hidden = step !== 'name';
+  els.chosenRoom.textContent = parseRoomCode(els.room.value) ?? '';
+}
+
+// Checks the code right away, so nobody types a name for a room that doesn't exist.
+async function submitRoom() {
+  const room = parseRoomCode(els.room.value);
+  if (!room) {
+    showJoinError(t('ctrl.roomInvalid'));
+    els.room.focus();
+    return;
+  }
+  els.roomNext.disabled = true;
+  try {
+    const response = await fetch(`/api/rooms/${room}`);
+    if (response.status === 404) {
+      showJoinError(t('ctrl.roomNotFound', { room }));
+      els.room.select();
+      return;
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch {
+    showJoinError(t('ctrl.joinFailed'));
+    return;
+  } finally {
+    els.roomNext.disabled = false;
+  }
+  els.joinError.hidden = true;
+  showStep('name');
+  els.name.focus();
+}
+
+els.changeRoom.addEventListener('click', () => {
+  els.joinError.hidden = true;
+  showStep('room');
+  els.room.select();
+});
+
+els.calibrate.addEventListener('click', () => {
+  state.regrip = true; // also the way out if the grip was ever recognised wrongly
+  recalibrate();
+});
 
 // --- Motion -------------------------------------------------------------------
 
@@ -185,6 +254,13 @@ function onOrientation(event) {
   renderDot();
 }
 
+// Held sideways, the way the controller is meant to be used. Turning the phone like a steering
+// wheel past 45° looks like "now held upright" to gravity and to the browser. Once the device is
+// held sideways, upright is therefore never taken as a new grip, and during a game no other
+// grip is either: hard steering must not turn the picture or swap the axes.
+const isSideways = (angle) => (angle % 180 === 0) !== naturalPortrait();
+const gripLocked = () => state.phase.phase === PHASE.GAME && state.grip !== null && isSideways(state.grip);
+
 // Works out from gravity which way the device is held. Returns true when that changed.
 // Lying flat tells nothing, and a new grip has to be clear and steady before it counts,
 // so steering hard never flips the axes.
@@ -202,10 +278,23 @@ function updateGrip(upX, upY, now) {
     setGrip(angle);
     return true;
   }
+  if (state.regrip) {
+    // Recalibrate was tapped: take the current grip as it is
+    state.regrip = false;
+    if (angle === state.grip) return false;
+    setGrip(angle);
+    return true;
+  }
+  if (gripLocked()) {
+    state.gripCandidate = null;
+    state.turnedSince = false; // steering is not turning the device around
+    return false;
+  }
   const clear = Math.max(ax, ay) >= Math.min(ax, ay) * 1.5;
   if (clear && angle % 180 !== state.grip % 180) state.turnedSince = true;
   const opposite = Math.abs(angle - state.grip) === 180;
-  if (angle === state.grip || !clear || (opposite && !state.turnedSince)) {
+  const upright = isSideways(state.grip) && !isSideways(angle);
+  if (angle === state.grip || !clear || upright || (opposite && !state.turnedSince)) {
     state.gripCandidate = null;
     return false;
   }
@@ -223,16 +312,26 @@ function setGrip(angle) {
   state.grip = angle;
   state.gripCandidate = null;
   state.turnedSince = false;
+  rememberScreen();
+}
+
+// Which screen rotation belongs to the current grip, noted while the two agree. If the browser
+// flips to the opposite landscape during a game, the picture is turned back by this.
+function rememberScreen() {
+  const screenRotation = screenAngle();
+  state.gripScreen = screenRotation % 180 === state.grip % 180 ? screenRotation : null;
 }
 
 // The OS turned the screen to the opposite side (rotation lock off): it measured the turn with
 // its own sensors, so follow it even if the device is held too flat for us to see the turn.
 function onScreenTurn() {
   const screenRotation = screenAngle();
-  if (state.grip !== null && Math.abs(screenRotation - state.grip) === 180) {
+  if (state.grip !== null && !gripLocked() && Math.abs(screenRotation - state.grip) === 180) {
     setGrip(screenRotation);
     state.smoothedAt = null;
     recalibrate();
+  } else if (state.grip !== null && !gripLocked()) {
+    rememberScreen();
   }
   applyLayout();
 }
@@ -286,6 +385,7 @@ function applyLayout() {
   const screenRotation = screenAngle();
   const grip = state.hasGyro ? gripAngle() : screenRotation;
   state.rotation = grip % 180 !== screenRotation % 180 ? (grip - screenRotation + 360) % 360 : 0;
+  if (gripLocked() && state.gripScreen !== null && Math.abs(screenRotation - state.gripScreen) === 180) state.rotation = 180;
   const turned = state.rotation % 180 !== 0;
   const width = turned ? window.innerHeight : window.innerWidth;
   const height = turned ? window.innerWidth : window.innerHeight;
@@ -355,13 +455,14 @@ function connect(name) {
   const ws = new WebSocket(`${protocol}://${location.host}/ws`);
   state.ws = ws;
 
-  ws.onopen = () => ws.send(JSON.stringify({ type: MSG.JOIN, name, token: readToken(), device: DEVICE }));
+  ws.onopen = () => ws.send(JSON.stringify({ type: MSG.JOIN, room: state.room, name, token: readToken(), device: DEVICE }));
 
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     switch (msg.type) {
       case MSG.WELCOME:
         state.player = msg;
+        state.joinedAt = performance.now();
         state.sent = '';
         writeToken(msg.token);
         document.documentElement.style.setProperty('--player', msg.color);
@@ -376,12 +477,14 @@ function connect(name) {
         onPhase(msg);
         break;
       case MSG.ERROR:
-        leaveGame(msg.code === 'lobby-full' ? t('ctrl.lobbyFull', { max: MAX_PLAYERS }) : t('ctrl.joinFailed'));
+        onServerError(msg.code);
         break;
     }
   };
 
   ws.onclose = (event) => {
+    if (state.ws !== ws) return; // an older connection, already replaced by a new join
+    if (state.player) state.joinedAt = performance.now();
     state.player = null;
     if (event.code === 4002) leaveGame(t('ctrl.replaced'));
     if (state.fatal) return;
@@ -402,8 +505,27 @@ function sendLoop() {
   state.ws.send(JSON.stringify({ type: MSG.TILT, x, y }));
 }
 
+function onServerError(code) {
+  if (code === 'room-not-found') {
+    // We were in this room a moment ago: the server restarted and the host page is about to
+    // reopen it. The connection closes now and onclose tries again.
+    if (state.joinedAt !== null && performance.now() - state.joinedAt < ROOM_RETRY_MS) return;
+    showStep('room');
+    return leaveGame(t(state.joinedAt === null ? 'ctrl.roomNotFound' : 'ctrl.roomClosed', { room: state.room }));
+  }
+  if (code === 'room-closed') {
+    showStep('room');
+    return leaveGame(t('ctrl.roomClosed'));
+  }
+  leaveGame(code === 'lobby-full' ? t('ctrl.lobbyFull', { max: MAX_PLAYERS }) : t('ctrl.joinFailed'));
+}
+
 function leaveGame(message) {
   state.fatal = true;
+  state.phase = { phase: PHASE.LOBBY };
+  state.ready = false;
+  state.vote = null;
+  unlockOrientation();
   els.playScreen.hidden = true;
   els.joinScreen.hidden = false;
   document.body.classList.remove('playing');
@@ -431,7 +553,7 @@ function send(msg) {
   if (state.ws?.readyState === WebSocket.OPEN) state.ws.send(JSON.stringify(msg));
 }
 
-// --- Lobby flow: ready-up (run by the host, shown here) ----------------------
+// --- Lobby flow: ready-up and vote (run by the host, shown here) -------------
 
 function onPhase(msg) {
   const previous = state.phase.phase;
@@ -439,11 +561,17 @@ function onPhase(msg) {
   state.phaseEndsAt = typeof msg.seconds === 'number' ? performance.now() + msg.seconds * 1000 : 0;
 
   if (msg.phase === PHASE.LOBBY || msg.phase === PHASE.COUNTDOWN) {
-    // back from a game: everyone starts un-ready
-    if (previous === PHASE.GAME) state.ready = false;
+    // back from a game or vote: everyone starts un-ready
+    if (previous === PHASE.GAME || previous === PHASE.VOTE) state.ready = false;
     send({ type: MSG.READY, ready: state.ready }); // also restores the state after a reconnect
   }
+  if (msg.phase === PHASE.VOTE) {
+    if (previous !== PHASE.VOTE) state.vote = null;
+    else if (state.vote) send({ type: MSG.VOTE, game: state.vote });
+  }
   renderPhase();
+  // the grip lock starts and ends with a game
+  if (previous !== msg.phase) applyLayout();
 }
 
 function renderPhase() {
@@ -461,9 +589,36 @@ function renderPhase() {
 
   // games that use DASH say so in their phase message
   els.dash.hidden = !(phase === PHASE.GAME && state.phase.controls?.includes('dash'));
+
+  els.vote.hidden = phase !== PHASE.VOTE;
+  if (phase === PHASE.VOTE) {
+    els.voteOptions.replaceChildren(
+      ...(state.phase.options ?? []).map((option) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'vote-option';
+        button.textContent = pick(option.name);
+        button.setAttribute('aria-pressed', String(option.id === state.vote));
+        button.addEventListener('click', () => castVote(option.id));
+        return button;
+      }),
+    );
+    renderVoteStatus();
+  }
+}
+
+function renderVoteStatus() {
+  const left = t('ctrl.voteSeconds', { seconds: secondsLeft() });
+  els.voteStatus.textContent = state.vote ? `${t('ctrl.voted')} ${left}` : left;
 }
 
 const secondsLeft = () => Math.max(0, Math.ceil((state.phaseEndsAt - performance.now()) / 1000));
+
+function castVote(game) {
+  state.vote = game;
+  send({ type: MSG.VOTE, game });
+  renderPhase();
+}
 
 els.ready.addEventListener('click', () => {
   state.ready = !state.ready;
@@ -487,12 +642,32 @@ els.dash.addEventListener('pointerdown', (event) => {
   els.dash.classList.add('cooling');
 });
 
-// The countdown ticks locally between phase messages.
+// Countdowns tick locally between phase messages.
 setInterval(() => {
-  if (state.phase.phase === PHASE.COUNTDOWN) els.phaseHint.textContent = t('ctrl.countdown', { seconds: secondsLeft() });
+  const { phase } = state.phase;
+  if (phase === PHASE.COUNTDOWN) els.phaseHint.textContent = t('ctrl.countdown', { seconds: secondsLeft() });
+  if (phase === PHASE.VOTE) renderVoteStatus();
 }, 250);
 
 // --- Misc ---------------------------------------------------------------------
+
+// Android can keep the browser from turning at all, but only in fullscreen. Safari can't do
+// either on iPhones and iPads: there applyLayout() turns the picture back instead.
+async function lockLandscape() {
+  if (!/Android/.test(navigator.userAgent)) return;
+  try {
+    await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await screen.orientation.lock('landscape');
+  } catch {
+    // not supported or refused: the layout still follows the grip
+  }
+}
+
+function unlockOrientation() {
+  if (!/Android/.test(navigator.userAgent)) return;
+  screen.orientation?.unlock?.();
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
 
 async function requestWakeLock() {
   try {

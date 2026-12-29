@@ -26,7 +26,7 @@ const CHAOS = {
 const DROP_HEIGHT = 16;
 const GRAVITY = 70;
 
-export function createArena({ environment }) {
+export function createArena({ environment, sound }) {
   // --- Arena (the game board) ----------------------------------------------------
   const scene = new THREE.Scene(); // no background: space shows through
   scene.environment = environment;
@@ -77,6 +77,7 @@ export function createArena({ environment }) {
 
     // Falls in from above and lands with a bang.
     balls.set(player.id, { player, velocity: new THREE.Vector2(), mesh, ball: holder, sphere: ball, parts, drop: { velocity: 0, bounces: 0 } });
+    sound.play('drop', { player });
   }
 
   function renamePlayer(id, name) {
@@ -151,6 +152,8 @@ export function createArena({ environment }) {
       burst(b.mesh.position, b.player.color, 60, 14);
       shake = Math.min(1, shake + 0.6);
     }
+    // the first touchdown at full strength, the bounces after it quieter
+    if (b.drop.velocity < -4) sound.play('land', { player: b.player, strength: -b.drop.velocity / 45 });
     b.drop.bounces++;
     b.drop.velocity = -b.drop.velocity * 0.35;
     if (b.drop.bounces >= 3 || b.drop.velocity < 2) b.drop = null;
@@ -160,6 +163,7 @@ export function createArena({ environment }) {
     if (speed < 8) return;
     burst(b.mesh.position, b.player.color, Math.round(speed), speed * 0.6);
     shake = Math.min(1, shake + speed * 0.015);
+    sound.play('wall', { strength: speed / 45 });
   }
 
   // Elastic bounce between balls, amplified on hard hits.
@@ -200,6 +204,7 @@ export function createArena({ environment }) {
           burst(contact, b.player.color, count, relative);
           wave(contact, '#ffffff', 2 + relative * 0.15, 0.35);
           shake = Math.min(1, shake + relative * CHAOS.shakePerSpeed);
+          sound.play('hit', { strength: relative / 30 });
         }
       }
     }

@@ -6,19 +6,25 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { isPhone, isTablet } from '/shared/device.js';
-import { bindLanguageSwitch, deviceWord, onLanguageChange, t, translatePage } from '/shared/i18n.js';
-import { MAX_PLAYERS, MSG, PHASE, READY_COUNTDOWN_SECONDS } from '/shared/protocol.js';
+import { bindLanguageSwitch, deviceWord, onLanguageChange, pick, t, translatePage } from '/shared/i18n.js';
+import { MAX_PLAYERS, MSG, PHASE, READY_COUNTDOWN_SECONDS, VOTE_SECONDS } from '/shared/protocol.js';
 import { createArena } from './games/arena.js';
-import { FIRST_GAME, MIN_PLAYERS_TO_START } from './games/index.js';
+import { MIN_PLAYERS_TO_START, MINIGAMES } from './games/index.js';
+import { createSound } from './sound.js';
 
 // Host screen: owns the renderer, the server connection and the lobby panel, and runs one game
 // at a time. Lobby flow: players join (arena toy) -> everyone taps READY on their phone ->
-// short countdown -> the Knockout Arena runs (Sprint 2 has one game; the vote comes in Sprint 3).
+// short countdown -> phones vote for a minigame (tie: roulette) -> the minigame runs.
 // A game is { kind, scene, camera, background?, bloom, exposure?, over?, addPlayer, removePlayer,
-// renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment }.
+// renamePlayer?, dash?, update, resize, dispose }. create() gets { stage, environment, sound }.
 
 const RECONNECT_MS = 1000;
+const ROOMS_FULL_RETRY_MS = 10_000;
+const ROOM_KEY = 'gyrocade:host'; // sessionStorage: a reloaded page gets back into its room
 const WIFI_REFRESH_MS = 30_000;
+const ROULETTE_MS = 2600;
+const WINNER_MS = 1800;
+const HURRY_SECONDS = 5; // the last seconds of a vote tick
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -29,6 +35,9 @@ const els = {
   qrOverlay: $('qr-overlay'),
   joinUrl: $('join-url'),
   joinUrlBig: $('join-url-big'),
+  roomCode: $('room-code'),
+  roomCodeBig: $('room-code-big'),
+  wifiRow: $('wifi-row'),
   wifi: $('wifi'),
   playerCount: $('player-count'),
   readyCount: $('ready-count'),
@@ -37,12 +46,18 @@ const els = {
   countdown: $('countdown'),
   countdownNumber: $('countdown-number'),
   countdownProgress: $('countdown-progress'),
+  vote: $('vote'),
+  voteTitle: $('vote-title'),
+  voteSeconds: $('vote-seconds'),
+  voteProgress: $('vote-progress'),
+  voteCards: $('vote-cards'),
   banner: $('banner'),
   stageHint: $('stage-hint'),
 };
 
 translatePage();
 bindLanguageSwitch($('lang-switch'));
+const sound = createSound($('sound'));
 
 // Canvas textures (ball initials, track signs) are drawn once, so the display font has to be
 // there first. Without it (offline cache miss) they fall back to a system font after a moment.
@@ -95,11 +110,13 @@ new ResizeObserver(resize).observe(stage);
 
 const players = new Map(); // id -> { id, name, color, tilt, ready, connected, card }
 let game = null;
-let minigame = null; // the game entry that is running, for rematches
+let minigame = null; // MINIGAMES entry that is running, for rematches
 
 function startGame(create) {
   game?.dispose();
-  game = create({ stage, environment });
+  game = create({ stage, environment, sound });
+  sound.rolling(0);
+  if (game.kind !== 'arena') sound.music(minigame.id, { fresh: true });
   renderer.toneMappingExposure = game.exposure ?? 1;
   for (const player of players.values()) game.addPlayer(player);
 
@@ -131,11 +148,13 @@ function launch(entry) {
   startGame(entry.create);
 }
 
-// --- Lobby flow: ready-up -> countdown -> game ------------------------------------
+// --- Lobby flow: ready-up -> countdown -> vote ------------------------------------
 
 const flow = {
-  phase: PHASE.LOBBY,
-  endsAt: 0, // performance.now() when the countdown ends
+  phase: PHASE.LOBBY, // also 'roulette' while the tie-breaker spins (host only)
+  endsAt: 0, // performance.now() when the countdown / vote ends
+  options: [], // MINIGAMES entries that can be voted for
+  votes: new Map(), // player id -> minigame id
   lastPhaseMsg: { type: MSG.PHASE, phase: PHASE.LOBBY },
 };
 
@@ -148,11 +167,14 @@ function setPhase(msg) {
 
 function enterLobby() {
   for (const p of players.values()) p.ready = false;
+  flow.votes.clear();
+  sound.music('lobby');
   setPhase({ phase: PHASE.LOBBY });
   renderOverlays();
   renderPanel();
 }
 
+const connectedPlayers = () => [...players.values()].filter((p) => p.connected);
 const allReady = () =>
   players.size >= MIN_PLAYERS_TO_START && [...players.values()].every((p) => p.connected && p.ready);
 
@@ -160,26 +182,116 @@ const allReady = () =>
 function checkReady() {
   if (flow.phase === PHASE.LOBBY && allReady()) {
     flow.endsAt = performance.now() + READY_COUNTDOWN_SECONDS * 1000;
+    sound.play('allReady');
     setPhase({ phase: PHASE.COUNTDOWN, seconds: READY_COUNTDOWN_SECONDS });
   } else if (flow.phase === PHASE.COUNTDOWN && !allReady()) {
+    sound.play('cancel');
     setPhase({ phase: PHASE.LOBBY }); // someone un-readied, left or dropped: cancel
   }
   renderOverlays();
   renderPanel();
 }
 
-// Countdown timer, called every frame.
+function startVote() {
+  flow.options = MINIGAMES.filter((g) => players.size >= g.minPlayers);
+  if (flow.options.length === 0) return enterLobby();
+  flow.votes.clear();
+  flow.endsAt = performance.now() + VOTE_SECONDS * 1000;
+  sound.play('voteStart');
+  sound.music('vote');
+  setPhase({
+    phase: PHASE.VOTE,
+    seconds: VOTE_SECONDS,
+    options: flow.options.map(({ id, name }) => ({ id, name })),
+  });
+  renderOverlays();
+  renderPanel();
+}
+
+function onVote(id, gameId) {
+  if (flow.phase !== PHASE.VOTE || !players.has(id) || !flow.options.some((o) => o.id === gameId)) return;
+  if (flow.votes.get(id) !== gameId) sound.play('vote', { player: players.get(id) });
+  flow.votes.set(id, gameId);
+  renderVoteCards();
+  checkVoteDone();
+}
+
+// The vote ends early once every connected player has voted (dropped phones aren't waited for).
+function checkVoteDone() {
+  if (flow.phase !== PHASE.VOTE) return;
+  const connected = connectedPlayers();
+  if (connected.length > 0 && connected.every((p) => flow.votes.has(p.id))) finishVote();
+}
+
+// Too few players left for any game on offer (e.g. someone left during the vote or roulette).
+const tooFewForVote = () => players.size < Math.min(...flow.options.map((o) => o.minPlayers));
+
+// Most votes wins; a tie (or no votes at all) is decided by a roulette.
+function finishVote() {
+  const counts = new Map(flow.options.map((o) => [o.id, 0]));
+  for (const gameId of flow.votes.values()) counts.set(gameId, counts.get(gameId) + 1);
+  const best = Math.max(...counts.values());
+  const candidates = flow.options.filter((o) => counts.get(o.id) === best);
+  flow.phase = 'roulette';
+
+  if (candidates.length === 1) return revealWinner(candidates[0]);
+  els.voteTitle.textContent = t('host.rouletteTitle');
+  const winner = candidates[Math.floor(Math.random() * candidates.length)];
+  // the spotlight hops between the candidates, slowing down, and stops on the winner
+  const hops = candidates.length * 6 + candidates.indexOf(winner);
+  let hop = 0;
+  const step = () => {
+    if (flow.phase !== 'roulette') return; // cancelled meanwhile
+    spotlight(candidates[hop % candidates.length].id);
+    sound.play('roulette');
+    if (hop === hops) return setTimeout(() => revealWinner(winner), 300);
+    hop++;
+    setTimeout(step, 60 + (ROULETTE_MS / hops) * (hop / hops) * 1.6);
+  };
+  step();
+}
+
+function spotlight(gameId) {
+  for (const card of els.voteCards.children) card.classList.toggle('spotlight', card.dataset.game === gameId);
+}
+
+function revealWinner(entry) {
+  if (flow.phase !== 'roulette') return; // cancelled meanwhile
+  sound.play('chosen');
+  els.voteTitle.textContent = `${t('host.winner')}: ${pick(entry.name)}`;
+  for (const card of els.voteCards.children) {
+    card.classList.remove('spotlight');
+    card.classList.toggle('winner', card.dataset.game === entry.id);
+    card.classList.toggle('loser', card.dataset.game !== entry.id);
+  }
+  setTimeout(() => {
+    if (flow.phase !== 'roulette') return; // cancelled meanwhile (e.g. everyone left)
+    if (players.size < entry.minPlayers) return enterLobby();
+    launch(entry);
+    renderOverlays();
+  }, WINNER_MS);
+}
+
+// Countdown and vote timers, called every frame.
 function tickFlow() {
   const left = Math.max(0, (flow.endsAt - performance.now()) / 1000);
   if (flow.phase === PHASE.COUNTDOWN) {
-    els.countdownNumber.textContent = Math.ceil(left);
+    const seconds = String(Math.ceil(left));
+    if (els.countdownNumber.textContent !== seconds) {
+      els.countdownNumber.textContent = seconds;
+      if (left > 0) sound.play('tick');
+    }
     els.countdownProgress.style.strokeDashoffset = 100 - (left / READY_COUNTDOWN_SECONDS) * 100;
     els.lobbyStatus.textContent = t('lobby.countdown', { seconds: Math.ceil(left) });
-    if (left === 0) {
-      launch(FIRST_GAME);
-      renderOverlays();
-      renderPanel();
+    if (left === 0) startVote();
+  } else if (flow.phase === PHASE.VOTE) {
+    const seconds = String(Math.ceil(left));
+    if (els.voteSeconds.textContent !== seconds) {
+      els.voteSeconds.textContent = seconds;
+      if (left > 0 && left <= HURRY_SECONDS) sound.play('hurry');
     }
+    els.voteProgress.style.strokeDashoffset = 100 - (left / VOTE_SECONDS) * 100;
+    if (left === 0) finishVote();
   }
 }
 
@@ -199,14 +311,22 @@ function addPlayer({ id, name, color, device = 'other', connected = true }) {
   const player = { id, name, color, device, tilt: { x: 0, y: 0 }, ready: false, connected, card };
   players.set(id, player);
   game.addPlayer(player);
+  sound.play('join', { player });
   checkReady();
 }
 
 function removePlayer(id) {
   if (!players.has(id)) return;
+  sound.play('leave', { player: players.get(id) });
   players.delete(id);
+  flow.votes.delete(id);
   game.removePlayer(id);
   if (players.size === 0) return game.kind === 'arena' ? enterLobby() : backToLobby();
+  if ((flow.phase === PHASE.VOTE || flow.phase === 'roulette') && tooFewForVote()) return enterLobby();
+  if (flow.phase === PHASE.VOTE) {
+    renderVoteCards();
+    checkVoteDone();
+  }
   checkReady();
 }
 
@@ -217,6 +337,7 @@ function renamePlayer(player, name) {
   player.card.querySelector('.slot-name').textContent = name;
   for (const label of stage.querySelectorAll(`.name-tag[data-player="${player.id}"] .label`)) label.textContent = name;
   game.renamePlayer?.(player.id, name); // the initial on the ball
+  if (flow.phase === PHASE.VOTE) renderVoteCards();
 }
 
 const initial = (name) => [...name.trim()][0]?.toUpperCase() ?? '?';
@@ -262,6 +383,9 @@ function renderPanel() {
   const missing = MIN_PLAYERS_TO_START - list.length;
   els.lobbyStatus.classList.toggle('counting', flow.phase === PHASE.COUNTDOWN);
   if (flow.phase === PHASE.COUNTDOWN) tickFlow();
+  else if (flow.phase === PHASE.VOTE || flow.phase === 'roulette') {
+    els.lobbyStatus.textContent = t('host.voteTitle', { device: playersDevice() });
+  }
   else if (missing > 0) els.lobbyStatus.textContent = t('lobby.needPlayers', { count: missing });
   else els.lobbyStatus.textContent = t('lobby.needReady', { device: playersDevice() });
 }
@@ -273,16 +397,60 @@ function renderStageHint() {
 
 function renderOverlays() {
   els.countdown.hidden = flow.phase !== PHASE.COUNTDOWN;
+  const voting = flow.phase === PHASE.VOTE || flow.phase === 'roulette';
+  els.vote.hidden = !voting;
+  if (flow.phase === PHASE.VOTE) {
+    els.voteTitle.textContent = t('host.voteTitle', { device: playersDevice() });
+    renderVoteCards();
+  }
+}
+
+function renderVoteCards() {
+  const total = Math.max(1, flow.votes.size);
+  els.voteCards.replaceChildren(
+    ...flow.options.map((entry) => {
+      const voters = [...flow.votes].filter(([, g]) => g === entry.id).map(([id]) => players.get(id)).filter(Boolean);
+      const card = document.createElement('div');
+      card.className = 'vote-card';
+      card.dataset.game = entry.id;
+      card.innerHTML = `<span class="game-art">${entry.art}</span>
+        <div class="vote-info">
+          <span class="vote-name"></span>
+          <span class="vote-description"></span>
+          <div class="vote-bar"><span></span></div>
+          <div class="vote-meta"><span class="vote-count"></span></div>
+        </div>`;
+      card.querySelector('.vote-name').textContent = pick(entry.name);
+      card.querySelector('.vote-description').textContent = pick(entry.description);
+      card.querySelector('.vote-count').textContent = t('host.votes', { count: voters.length });
+      const meta = card.querySelector('.vote-meta');
+      for (const voter of voters) {
+        const avatar = document.createElement('span');
+        avatar.className = 'avatar';
+        avatar.style.setProperty('--color', voter.color);
+        avatar.textContent = initial(voter.name);
+        meta.append(avatar);
+      }
+      // let the bar grow from its previous width
+      const bar = card.querySelector('.vote-bar span');
+      const previous = els.voteCards.querySelector(`[data-game="${entry.id}"] .vote-bar span`)?.style.width ?? '0%';
+      bar.style.width = previous;
+      requestAnimationFrame(() => (bar.style.width = `${(voters.length / total) * 100}%`));
+      return card;
+    }),
+  );
 }
 
 onLanguageChange(() => {
   renderPanel();
   renderWifi();
+  if (flow.phase === PHASE.VOTE) renderOverlays();
 });
 
 // --- Loop ---------------------------------------------------------------------
 
 startGame(createArena);
+sound.music('lobby');
 renderPanel();
 
 const timer = new THREE.Timer();
@@ -310,6 +478,7 @@ if (new URLSearchParams(location.search).has('diag')) {
 // --- Network ------------------------------------------------------------------
 
 let socket = null;
+let roomsFull = false; // the server refused to open another room
 
 function send(msg) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
@@ -325,12 +494,18 @@ function connect() {
     // The server forgets the phase when we reconnect, so the hello carries it (with the time left).
     const phase = { ...flow.lastPhaseMsg };
     if (typeof phase.seconds === 'number') phase.seconds = Math.max(0, (flow.endsAt - performance.now()) / 1000);
-    ws.send(JSON.stringify({ type: MSG.HOST_HELLO, phase }));
+    ws.send(JSON.stringify({ type: MSG.HOST_HELLO, phase, ...readRoom() }));
   };
 
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     switch (msg.type) {
+      case MSG.ROOM:
+        showRoom(msg);
+        break;
+      case MSG.ERROR:
+        if (msg.code === 'too-many-rooms') roomsFull = true;
+        break;
       case MSG.LOBBY: {
         const ids = new Set(msg.players.map((p) => p.id));
         for (const id of players.keys()) if (!ids.has(id)) removePlayer(id);
@@ -346,19 +521,26 @@ function connect() {
       case MSG.PLAYER_STATUS: {
         const player = players.get(msg.id);
         if (!player) break;
+        if (player.connected !== msg.connected) sound.play(msg.connected ? 'online' : 'offline', { player });
         player.connected = msg.connected;
         if (typeof msg.device === 'string') player.device = msg.device;
         if (typeof msg.name === 'string' && msg.name !== player.name) renamePlayer(player, msg.name);
         checkReady();
+        checkVoteDone();
         break;
       }
       case MSG.READY: {
         const player = players.get(msg.id);
         if (!player || (flow.phase !== PHASE.LOBBY && flow.phase !== PHASE.COUNTDOWN)) break;
+        // phones repeat their state after every phase message: only a change makes a sound
+        if (player.ready !== msg.ready) sound.play(msg.ready ? 'ready' : 'unready', { player });
         player.ready = msg.ready;
         checkReady();
         break;
       }
+      case MSG.VOTE:
+        onVote(msg.id, msg.game);
+        break;
       case MSG.DASH:
         game.dash?.(msg.id);
         break;
@@ -380,27 +562,54 @@ function connect() {
       els.banner.textContent = t('host.replaced');
       return;
     }
-    els.banner.dataset.i18n = 'host.reconnecting';
-    els.banner.textContent = t('host.reconnecting');
-    setTimeout(connect, RECONNECT_MS);
+    const text = roomsFull ? 'host.tooManyRooms' : 'host.reconnecting';
+    els.banner.dataset.i18n = text;
+    els.banner.textContent = t(text);
+    setTimeout(connect, roomsFull ? ROOMS_FULL_RETRY_MS : RECONNECT_MS);
+    roomsFull = false;
   };
 }
 
-let joinInfo = { joinUrl: null, typeAddress: '', qrSvg: '', wifi: null };
+// The room this screen runs: its code for the players, and the token that lets only this page back in.
+function showRoom({ code, token, qrSvg }) {
+  try {
+    sessionStorage.setItem(ROOM_KEY, JSON.stringify({ room: code, token }));
+  } catch {
+    // storage blocked: a reload opens a new room
+  }
+  for (const el of [els.roomCode, els.roomCodeBig]) {
+    el.replaceChildren(
+      ...[...code].map((letter) => {
+        const tile = document.createElement('span');
+        tile.textContent = letter;
+        return tile;
+      }),
+    );
+  }
+  els.qr.innerHTML = qrSvg;
+  els.qrBig.innerHTML = qrSvg;
+  fitQrCodes();
+}
+
+function readRoom() {
+  try {
+    const { room, token } = JSON.parse(sessionStorage.getItem(ROOM_KEY)) ?? {};
+    return { room, token };
+  } catch {
+    return {};
+  }
+}
+
+let joinInfo = null; // { typeAddress, online, wifi }, null before it has loaded
 let joinInfoTimer = 0;
 
 async function loadJoinInfo() {
   clearTimeout(joinInfoTimer);
   try {
     const info = await fetch('/api/info').then((r) => r.json());
-    if (info.qrSvg !== joinInfo.qrSvg) {
-      els.qr.innerHTML = info.qrSvg;
-      els.qrBig.innerHTML = info.qrSvg;
-    }
     joinInfo = info;
     for (const el of [els.joinUrl, els.joinUrlBig]) el.textContent = info.typeAddress;
     renderWifi();
-    fitQrCodes();
   } catch {
     // server restarting: try again on the next refresh
   }
@@ -427,7 +636,9 @@ function fitQr(container, maxCss) {
 window.addEventListener('resize', fitQrCodes);
 
 function renderWifi() {
-  const { wifi } = joinInfo;
+  const { online, wifi } = joinInfo ?? {};
+  // online (LeoCloud) phones can join from any network; before the info has loaded we don't know yet
+  els.wifiRow.hidden = !joinInfo || online;
   els.wifi.textContent = wifi ? t('lobby.wifi', { name: wifi }) : t('lobby.wifiGeneric');
 }
 
@@ -435,13 +646,15 @@ window.addEventListener('keydown', (event) => {
   if (event.repeat) return;
   switch (event.key.toLowerCase()) {
     case 'q':
-      els.qrOverlay.hidden = !els.qrOverlay.hidden;
-      fitQrCodes();
+      showBigQr(els.qrOverlay.hidden);
       break;
     case 'l':
       els.lobby.hidden = !els.lobby.hidden;
       renderStageHint();
       fitQrCodes();
+      break;
+    case 'm':
+      sound.toggleMute();
       break;
     case 'f':
       if (document.fullscreenElement) document.exitFullscreen();
@@ -456,12 +669,18 @@ window.addEventListener('keydown', (event) => {
       if (game.kind !== 'arena' && game.over && players.size >= minigame.minPlayers) launch(minigame);
       break;
     case 'escape':
-      if (!els.qrOverlay.hidden) els.qrOverlay.hidden = true;
+      if (!els.qrOverlay.hidden) showBigQr(false);
       else if (game.kind !== 'arena') backToLobby();
       break;
   }
 });
-els.qrOverlay.addEventListener('click', () => (els.qrOverlay.hidden = true));
+els.qrOverlay.addEventListener('click', () => showBigQr(false));
+
+function showBigQr(open) {
+  els.qrOverlay.hidden = !open;
+  sound.play(open ? 'open' : 'close');
+  if (open) fitQrCodes();
+}
 
 renderWifi();
 loadJoinInfo();

@@ -1,0 +1,74 @@
+# Template: leocloud/deploy.sh fills in __IMAGE__ and __HOST__ and applies it.
+# One replica only: the game state lives in the server's memory.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gyrocade
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gyrocade
+  template:
+    metadata:
+      labels:
+        app: gyrocade
+    spec:
+      containers:
+        - name: gyrocade
+          image: __IMAGE__
+          ports:
+            - containerPort: 8080
+          env:
+            - name: PORT
+              value: "8080"
+            - name: PUBLIC_URL
+              value: https://__HOST__
+          readinessProbe:
+            httpGet:
+              path: /play
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /play
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gyrocade
+spec:
+  selector:
+    app: gyrocade
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gyrocade
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: __HOST__
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gyrocade
+                port:
+                  number: 80

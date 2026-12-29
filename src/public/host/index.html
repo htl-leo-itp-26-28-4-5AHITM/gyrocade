@@ -25,7 +25,7 @@
       <!-- Nobody has joined yet: one line for the room, pointing at the panel -->
       <p id="stage-hint" class="stage-hint" data-i18n="lobby.stageHint" hidden></p>
 
-      <!-- Everyone is ready: short countdown before the game -->
+      <!-- Everyone is ready: short countdown before the vote -->
       <div id="countdown" class="stage-overlay countdown" hidden>
         <p class="overlay-title" data-i18n="host.countdownTitle"></p>
         <div class="ring">
@@ -36,6 +36,37 @@
           <span id="countdown-number" class="ring-number"></span>
         </div>
         <p class="overlay-sub" data-i18n="host.countdownSub"></p>
+      </div>
+
+      <!-- Phones vote for the next minigame -->
+      <div id="vote" class="stage-overlay vote" hidden>
+        <div class="vote-head">
+          <p id="vote-title" class="overlay-title"></p>
+          <div class="ring ring-small">
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <circle class="ring-track" cx="50" cy="50" r="45" />
+              <circle id="vote-progress" class="ring-progress" cx="50" cy="50" r="45" pathLength="100" />
+            </svg>
+            <span id="vote-seconds" class="ring-number"></span>
+          </div>
+        </div>
+        <div id="vote-cards" class="vote-cards"></div>
+      </div>
+
+      <!-- Sound: button and M mute, the sliders open on hover or focus -->
+      <div id="sound" class="sound">
+        <span class="sound-blocked" data-i18n="sound.blocked" hidden></span>
+        <div class="sound-sliders">
+          <label><span data-i18n="sound.music"></span><input type="range" min="0" max="100" data-volume="music" /></label>
+          <label><span data-i18n="sound.effects"></span><input type="range" min="0" max="100" data-volume="effects" /></label>
+        </div>
+        <button type="button" class="sound-mute">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="speaker" d="M3 9v6h4l5 4V5L7 9z" />
+            <path class="on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+            <path class="off" d="M16 9.5l5 5M21 9.5l-5 5" />
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -51,9 +82,10 @@
       <section id="join-card" class="join-card">
         <h2 class="join-title" data-i18n="lobby.joinTitle"></h2>
         <div id="qr" class="qr"></div>
+        <p class="room"><span data-i18n="lobby.roomCode"></span> <strong id="room-code" class="room-code"></strong></p>
         <p class="or" data-i18n="lobby.orType"></p>
         <p id="join-url" class="join-url"></p>
-        <p class="wifi">
+        <p id="wifi-row" class="wifi" hidden>
           <svg class="icon-wifi" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0" />
             <circle cx="12" cy="19.5" r="1.5" />
@@ -85,6 +117,7 @@
       <div class="qr-overlay-card">
         <div id="qr-big" class="qr"></div>
         <p id="join-url-big" class="join-url"></p>
+        <p class="room"><span data-i18n="lobby.roomCode"></span> <strong id="room-code-big" class="room-code"></strong></p>
         <p class="or" data-i18n="lobby.qrHint"></p>
       </div>
     </div>
