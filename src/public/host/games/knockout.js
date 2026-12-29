@@ -64,7 +64,7 @@ export function createKnockout({ stage, environment, sound }) {
   const sparks = createSparks(BALL_RADIUS);
   scene.add(sparks.points);
   const waves = createWaves(scene);
-  const hud = createKnockoutHud(stage);
+  const hud = createKnockoutHud(stage, sound);
 
   const balls = new Map(); // id -> ball (one per player, kept across rounds with the points)
   const shapes = shapeOrder();
@@ -278,10 +278,15 @@ export function createKnockout({ stage, environment, sound }) {
       }
     }
     hud.setRound('ko.finalResults');
+    const celebrate = () => {
+      sound.play('win');
+      sound.play('applause');
+      sound.music('winner');
+    };
     // the winner is the title of the results table (an announcement would be hidden behind it)
-    if (winner) hud.showResults('ko.winner', { name: winner.player.name }, order, true);
-    else if (shared.length > 1) hud.showResults('ko.sharedWin', { names: shared.map((b) => b.player.name).join(' & ') }, order, true);
-    else hud.showResults('ko.finalResults', {}, order, true);
+    if (winner) hud.showResults('ko.winner', { name: winner.player.name }, order, true, celebrate);
+    else if (shared.length > 1) hud.showResults('ko.sharedWin', { names: shared.map((b) => b.player.name).join(' & ') }, order, true, celebrate);
+    else hud.showResults('ko.finalResults', {}, order, true, celebrate);
   }
 
   function award(b, points) {

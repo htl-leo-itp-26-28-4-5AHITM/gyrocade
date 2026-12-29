@@ -1035,6 +1035,7 @@ kbd {
 
 @media (prefers-reduced-motion: reduce) {
   .race-announce,
+  .race-results li.revealed,
   .slot.joined,
   .vote-meta .avatar,
   .ko-feed li {
@@ -1152,6 +1153,22 @@ kbd {
 .race-results .time {
   min-width: 4.4em;
   text-align: right;
+}
+
+/* rows come in one by one, last place first (results.js) */
+.race-results li.waiting {
+  opacity: 0;
+}
+
+.race-results li.revealed {
+  animation: row-in 0.3s ease-out;
+}
+
+@keyframes row-in {
+  from {
+    transform: translateX(-24px);
+    opacity: 0;
+  }
 }
 
 .race-results h2 {

@@ -1,4 +1,5 @@
 import { onLanguageChange, t, translatePage } from '/shared/i18n.js';
+import { countUp, revealRows } from './results.js';
 import { avatar, ordinal } from './race-hud.js';
 
 // DOM overlay for the Knockout Arena: round label, live scoreboard, knockout feed,
@@ -7,7 +8,7 @@ import { avatar, ordinal } from './race-hud.js';
 const FEED_SECONDS = 4;
 const FEED_MAX = 4;
 
-export function createKnockoutHud(stage) {
+export function createKnockoutHud(stage, sound) {
   const root = document.createElement('div');
   root.className = 'race-hud';
   root.innerHTML = `
@@ -38,6 +39,7 @@ export function createKnockoutHud(stage) {
   let lastScores = [];
   let lastResults = [];
   let scoresKey = '';
+  let stopReveal = () => {}; // ends the row by row show of the results
 
   const offLanguage = onLanguageChange(() => {
     renderRound();
@@ -63,6 +65,7 @@ export function createKnockoutHud(stage) {
   }
 
   function renderResults() {
+    stopReveal();
     resultsTitle.textContent = t(...resultsText);
     resultsList.replaceChildren(
       ...lastResults.map((row, i) =>
@@ -109,20 +112,43 @@ export function createKnockoutHud(stage) {
     },
 
     // rows: [{ player, gain, points }], best first. final: show the rematch / lobby keys.
-    showResults(titleKey, titleVars, rows, final) {
+    // onDone runs once every row is there.
+    showResults(titleKey, titleVars, rows, final, onDone) {
       resultsText = [titleKey, titleVars];
       lastResults = rows;
       keys.hidden = !final;
       renderResults();
       results.hidden = false;
+      // the round's points are added once all rows are there
+      const items = [...resultsList.children].map((li, i) => ({
+        from: rows[i].points - rows[i].gain,
+        to: rows[i].points,
+        show: (points) => (li.querySelector('.time').textContent = t('ko.points', { points })),
+      }));
+      for (const item of items) item.show(item.from);
+      let stopCount = () => {};
+      const stopRows = revealRows([...resultsList.children], {
+        sound,
+        stepMs: final ? 380 : 200,
+        onDone() {
+          stopCount = countUp(items, { sound });
+          onDone?.();
+        },
+      });
+      stopReveal = () => {
+        stopRows();
+        stopCount();
+      };
     },
 
     hideResults() {
+      stopReveal();
       resultsText = null;
       results.hidden = true;
     },
 
     dispose() {
+      stopReveal();
       offLanguage();
       root.remove();
     },

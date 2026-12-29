@@ -1,3 +1,4 @@
+import { revealRows } from './results.js';
 import { getLanguage, onLanguageChange, t, translatePage } from '/shared/i18n.js';
 
 // DOM overlay for the race: timer, live standings, progress bar, announcements and results.
@@ -5,7 +6,7 @@ import { getLanguage, onLanguageChange, t, translatePage } from '/shared/i18n.js
 const ORDINALS = ['1st', '2nd', '3rd'];
 export const ordinal = (n) => (getLanguage() === 'de' ? `${n}.` : (ORDINALS[n - 1] ?? `${n}th`));
 
-export function createHud(stage) {
+export function createHud(stage, sound) {
   const root = document.createElement('div');
   root.className = 'race-hud';
   root.innerHTML = `
@@ -30,10 +31,12 @@ export function createHud(stage) {
   let standingsKey = '';
   let lastStandings = [];
   let lastResults = null;
+  let stopReveal = () => {}; // ends the row by row show of the results
 
   // Static texts are re-translated by translatePage; the ordinals in the lists are redrawn here.
   const offLanguage = onLanguageChange(() => {
     standings.replaceChildren(...lastStandings.map((r, i) => row(r, i + 1, false)));
+    stopReveal();
     if (lastResults) results.querySelector('ol').replaceChildren(...lastResults.map((r, i) => row(r, i + 1, true)));
   });
 
@@ -76,13 +79,16 @@ export function createHud(stage) {
       standings.replaceChildren(...order.map((r, i) => row(r, i + 1, false)));
     },
 
-    showResults(order) {
+    // onDone runs once every row is there.
+    showResults(order, onDone) {
       lastResults = [...order];
       results.querySelector('ol').replaceChildren(...order.map((r, i) => row(r, i + 1, true)));
       results.hidden = false;
+      stopReveal = revealRows([...results.querySelectorAll('li')], { sound, stepMs: 380, onDone });
     },
 
     dispose() {
+      stopReveal();
       offLanguage();
       root.remove();
     },

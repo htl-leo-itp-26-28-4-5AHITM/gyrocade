@@ -47,7 +47,7 @@ export function createRace({ stage, environment, sound }) {
   light.position.set(-0.4, 1, -0.6);
   scene.add(light);
 
-  const hud = createHud(stage);
+  const hud = createHud(stage, sound);
   const racers = new Map(); // id -> racer
   const frame = track.createFrame();
   const velocity = new THREE.Vector3();
@@ -199,7 +199,11 @@ export function createRace({ stage, environment, sound }) {
     }
     if (phase === 'over' && !resultsShown && time - overAt > RESULTS_DELAY) {
       resultsShown = true;
-      hud.showResults(standings());
+      hud.showResults(standings(), () => {
+        sound.play('win');
+        sound.play('applause');
+        sound.music('winner');
+      });
     }
 
     for (const r of racers.values()) render(r, dt);
