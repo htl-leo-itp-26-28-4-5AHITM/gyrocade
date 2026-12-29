@@ -3,6 +3,7 @@ import { t } from '/shared/i18n.js';
 import { createNameTag, disposeTree } from '../util.js';
 import { createBall } from './ball.js';
 import { BLOOM_THRESHOLD } from './kit.js';
+import { FINALE_TEMPO } from '../sound.js';
 import { createHud, ordinal } from './race-hud.js';
 import { createObstacles } from './race-obstacles.js';
 import { createScenery } from './race-scenery.js';
@@ -27,8 +28,11 @@ const FINISH_TIMEOUT = 20; // seconds the others get after the winner finishes
 const RESULTS_DELAY = 2;
 const GRID_COLUMNS = 4;
 const TRAIL_POINTS = 36;
+const OVERTAKE_GAP = 1.5; // units ahead before it counts, so balls side by side don't chatter
+const HURRY_SECONDS = 5; // the end of the time for the stragglers ticks
+const AUDIBLE_HIT = 4; // slower touches (rolling along a wall or another ball) stay silent
 
-export function createRace({ stage, environment }) {
+export function createRace({ stage, environment, sound }) {
   const scene = new THREE.Scene();
   scene.environment = environment;
   scene.environmentIntensity = 0.6;
@@ -59,6 +63,8 @@ export function createRace({ stage, environment }) {
   let overAt = null;
   let resultsShown = false;
   let lastCount = null;
+  let lastHurry = null;
+  const ahead = new Map(); // 'idA:idB' -> id of the one in front
 
   // The camera starts high above the grid and swoops in behind the racers during the countdown.
   const cameraPosition = track.frameAt(track.startS + 50, frame).position.clone().add(new THREE.Vector3(0, 45, 0));
@@ -170,10 +176,12 @@ export function createRace({ stage, environment }) {
       if (count <= 3 && count > 0 && count !== lastCount) {
         lastCount = count;
         hud.announce(String(count), { className: 'count' });
+        sound.play('count');
       }
       if (clock >= 0) {
         phase = 'racing';
         hud.announce(t('race.go'), { className: 'go' });
+        sound.play('go');
       }
     } else if (phase === 'racing') {
       clock += dt;
@@ -187,6 +195,7 @@ export function createRace({ stage, environment }) {
     if (phase === 'racing') {
       catchUp();
       checkFinish();
+      checkOvertaking();
     }
     if (phase === 'over' && !resultsShown && time - overAt > RESULTS_DELAY) {
       resultsShown = true;
@@ -197,6 +206,7 @@ export function createRace({ stage, environment }) {
     updateCamera(dt);
     scenery.update(camera);
     updateHud();
+    updateRolling();
   }
 
   function simulate(r, dt) {
@@ -205,7 +215,10 @@ export function createRace({ stage, environment }) {
     const { tilt } = r.player;
     const throttle = done ? 0 : Math.max(0, tilt.y); // forward only
     const boosting = !done && obstacles.boostAt(r.s, r.d);
-    if (boosting) r.boost = 0.5;
+    if (boosting) {
+      if (r.boost === 0) sound.play('boost', { player: r.player });
+      r.boost = 0.5;
+    }
 
     r.vs += (throttle * FORWARD_ACCEL - SLOPE_GRAVITY * frame.tangent.y + (boosting ? BOOST_ACCEL : 0)) * dt;
     r.vs *= Math.exp(-(done ? FINISHED_DRAG : FORWARD_DRAG) * dt);
@@ -217,6 +230,7 @@ export function createRace({ stage, environment }) {
     const limit = track.halfWidth - BALL_RADIUS;
     if (Math.abs(r.d) > limit) {
       r.d = Math.sign(r.d) * limit;
+      hitSound('hit', Math.abs(r.vd));
       r.vd *= -WALL_BOUNCE;
     }
     if (r.s < track.backS + BALL_RADIUS) {
@@ -229,8 +243,16 @@ export function createRace({ stage, environment }) {
     }
 
     if (r.ghost > 0) r.ghost = Math.max(0, r.ghost - dt);
-    else obstacles.collide(r, BALL_RADIUS);
+    else {
+      const { vs, vd } = r;
+      const type = obstacles.collide(r, BALL_RADIUS);
+      if (type) hitSound(type === 'block' ? 'obstacle' : type, Math.hypot(r.vs - vs, r.vd - vd) / 2); // a bounce about doubles the change
+    }
     r.boost = Math.max(0, r.boost - dt);
+  }
+
+  function hitSound(name, speed) {
+    if (speed > AUDIBLE_HIT) sound.play(name, { strength: speed / 30 });
   }
 
   // Equal-mass elastic bounce between balls, in track space.
@@ -260,6 +282,7 @@ export function createRace({ stage, environment }) {
         a.vd -= relative * nd;
         b.vs += relative * ns;
         b.vd += relative * nd;
+        hitSound('hit', relative);
       }
     }
   }
@@ -268,7 +291,10 @@ export function createRace({ stage, environment }) {
   function catchUp() {
     const lead = leaderS();
     for (const r of racers.values()) {
-      if (!r.finished && r.s < lead - CATCH_UP_GAP) respawn(r, lead - CATCH_UP_GAP * 0.6);
+      if (!r.finished && r.s < lead - CATCH_UP_GAP) {
+        respawn(r, lead - CATCH_UP_GAP * 0.6);
+        sound.play('warp', { player: r.player });
+      }
     }
   }
 
@@ -278,7 +304,11 @@ export function createRace({ stage, environment }) {
       r.finished = true;
       r.time = clock;
       r.place = ++finishCount;
-      firstFinishAt ??= clock;
+      if (firstFinishAt === null) {
+        firstFinishAt = clock;
+        sound.tempo(FINALE_TEMPO);
+      }
+      sound.play('finish', { player: r.player });
       hud.announce(t('race.finished', { name: r.player.name, place: ordinal(r.place) }), {
         className: 'small',
         color: r.player.color,
@@ -286,10 +316,42 @@ export function createRace({ stage, environment }) {
     }
     const all = [...racers.values()];
     const timedOut = firstFinishAt !== null && clock - firstFinishAt > FINISH_TIMEOUT;
+    if (firstFinishAt !== null) {
+      const left = Math.ceil(firstFinishAt + FINISH_TIMEOUT - clock);
+      if (left <= HURRY_SECONDS && left > 0 && left !== lastHurry && all.some((r) => !r.finished)) {
+        lastHurry = left;
+        sound.play('hurry');
+      }
+    }
     if (all.length > 0 && (all.every((r) => r.finished) || timedOut)) {
       phase = 'over';
       overAt = time;
+      sound.tempo(1);
     }
+  }
+
+  function checkOvertaking() {
+    const running = [...racers.values()].filter((r) => !r.finished);
+    const lead = leaderS();
+    for (let i = 0; i < running.length; i++) {
+      for (let j = i + 1; j < running.length; j++) {
+        const [a, b] = [running[i], running[j]];
+        if (Math.abs(a.s - b.s) < OVERTAKE_GAP) continue;
+        const front = a.s > b.s ? a : b;
+        const key = `${a.player.id}:${b.player.id}`;
+        const before = ahead.get(key);
+        ahead.set(key, front.player.id);
+        if (before === undefined || before === front.player.id) continue;
+        sound.play(front.s === lead && finishCount === 0 ? 'leader' : 'overtake', { player: front.player });
+      }
+    }
+  }
+
+  // The rolling noise follows the average speed of everyone still racing.
+  function updateRolling() {
+    const running = [...racers.values()].filter((r) => !r.finished);
+    const speed = running.reduce((sum, r) => sum + Math.abs(r.vs), 0) / Math.max(1, running.length);
+    sound.rolling(phase === 'racing' ? (speed * FORWARD_DRAG) / FORWARD_ACCEL : 0);
   }
 
   // --- Rendering ----------------------------------------------------------------

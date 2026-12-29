@@ -98,12 +98,14 @@ export function createObstacles(track) {
   }
 
   // Pushes a ball (s, d, vs, vd) out of anything it overlaps and bounces it off.
+  // Returns the type of the obstacle it hit, or null.
   function collide(ball, radius) {
+    let hit = null;
     for (const o of solids) {
       if (Math.abs(o.sMid - ball.s) > o.reach + radius) continue;
-      if (o.type === 'bumper') hitBumper(ball, o, radius);
-      else hitRect(ball, o, radius);
+      if (o.type === 'bumper' ? hitBumper(ball, o, radius) : hitRect(ball, o, radius)) hit = o.type;
     }
+    return hit;
   }
 
   const boostAt = (s, d) => pads.some((o) => s >= o.s0 && s <= o.s1 && d >= o.d0 && d <= o.d1);
@@ -139,7 +141,7 @@ function hitRect(ball, o, radius) {
   let ns = ball.s - THREE.MathUtils.clamp(ball.s, o.s0, o.s1);
   let nd = ball.d - THREE.MathUtils.clamp(ball.d, o.d0, o.d1);
   let distance = Math.hypot(ns, nd);
-  if (distance >= radius) return;
+  if (distance >= radius) return false;
   if (distance === 0) {
     // center inside the box (e.g. a slider moved onto the ball): leave through the nearest side
     const exits = [
@@ -158,7 +160,7 @@ function hitRect(ball, o, radius) {
   }
   ball.s += ns * (radius - distance);
   ball.d += nd * (radius - distance);
-  bounce(ball, ns, nd, o.vd ?? 0, WALL_RESTITUTION);
+  return bounce(ball, ns, nd, o.vd ?? 0, WALL_RESTITUTION);
 }
 
 function hitBumper(ball, o, radius) {
@@ -166,7 +168,7 @@ function hitBumper(ball, o, radius) {
   let nd = ball.d - o.d;
   const minDistance = o.radius + radius;
   const distance = Math.hypot(ns, nd);
-  if (distance >= minDistance) return;
+  if (distance >= minDistance) return false;
   if (distance === 0) {
     ns = -1;
     nd = 0;
@@ -176,11 +178,11 @@ function hitBumper(ball, o, radius) {
   }
   ball.s += ns * (minDistance - distance);
   ball.d += nd * (minDistance - distance);
-  if (bounce(ball, ns, nd, 0, BUMPER_RESTITUTION)) {
-    ball.vs += ns * BUMPER_KICK;
-    ball.vd += nd * BUMPER_KICK;
-    o.flash = 1;
-  }
+  if (!bounce(ball, ns, nd, 0, BUMPER_RESTITUTION)) return false;
+  ball.vs += ns * BUMPER_KICK;
+  ball.vd += nd * BUMPER_KICK;
+  o.flash = 1;
+  return true;
 }
 
 // Reflects the velocity along the normal (relative to a moving obstacle). Returns true on impact.
