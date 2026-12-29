@@ -5,6 +5,7 @@ import { createNameTag, disposeTree } from '../util.js';
 import { createBall } from './ball.js';
 import { createAbyss, createSparks, createWaves } from './effects.js';
 import { BLOOM_THRESHOLD, emblemTexture, glowColor, hazardTexture, neon, NEON_LUMINANCE, panelTileTexture, trimMetal } from './kit.js';
+import { FINALE_TEMPO } from '../sound.js';
 import { createKnockoutHud } from './knockout-hud.js';
 
 // Knockout Arena: push the others off a floating platform that shrinks over time.
@@ -39,12 +40,14 @@ const INTRO_SECONDS = 4.5; // round title, then 3-2-1
 const ROUND_END_SECONDS = 2; // after the last knockout, before the scores
 const SCORES_SECONDS = 5;
 // Platform size over the round (seconds since FIGHT): full size, shrink, hold, collapse.
+const DOUBLE_KO_SECONDS = 2.5; // two knockouts by the same player this close together get their own sound
+const EDGE_WARNING = { ahead: 1.8, pause: 1.6 }; // rolling towards the edge this close (units), and how often at most (seconds)
 const SHRINK = { start: 6, minAt: 36, min: 0.4, collapseAt: 50, goneAt: 62 };
 
 const CAMERA_DIRECTION = new THREE.Vector3(0, 1, 0.8).normalize();
 const SLAB_DEPTH = 1.2;
 
-export function createKnockout({ stage, environment }) {
+export function createKnockout({ stage, environment, sound }) {
   const scene = new THREE.Scene(); // no background: the abyss shows through
   scene.environment = environment;
   scene.environmentIntensity = 0.7;
@@ -124,6 +127,8 @@ export function createKnockout({ stage, environment }) {
       dashTime: 0,
       cooldown: 0,
       lastHitBy: null,
+      lastKnockout: -Infinity, // when this player last knocked someone off
+      lastEdge: -Infinity, // last edge warning
     });
   }
 
@@ -157,6 +162,7 @@ export function createKnockout({ stage, environment }) {
     b.vz += (dz / length) * DASH.speed;
     b.dashTime = DASH.seconds;
     b.cooldown = DASH.cooldown;
+    sound.play('dash', { player: b.player });
     burst(b, 24, 6);
     waves.spawn(b.group.position, b.player.color, 2.5, 0.3);
   }
@@ -183,6 +189,7 @@ export function createKnockout({ stage, environment }) {
       [b.x, b.z] = spawns[i];
       b.y = DROP_HEIGHT + Math.random() * 3;
     });
+    sound.play('drop');
 
     scale = 1;
     phase = 'intro';
@@ -190,7 +197,9 @@ export function createKnockout({ stage, environment }) {
     lastCount = null;
     shrinkAnnounced = collapseAnnounced = false;
     hud.hideResults();
+    sound.tempo(suddenDeath ? FINALE_TEMPO : 1);
     if (suddenDeath) {
+      sound.play('suddenDeath');
       hud.setRound('ko.suddenDeath');
       const names = participants.map((b) => b.player.name).join(' vs ');
       hud.announce(t('ko.tie', { names }), { className: 'small' });
@@ -204,6 +213,8 @@ export function createKnockout({ stage, environment }) {
   function endRound() {
     phase = 'roundEnd';
     phaseTime = 0;
+    sound.play('roundEnd');
+    sound.tempo(1);
     survivor = [...balls.values()].find((b) => b.alive) ?? null;
     for (const b of balls.values()) {
       // the round is decided: everyone rolls to a stop
@@ -294,11 +305,13 @@ export function createKnockout({ stage, environment }) {
       if (count <= 3 && count > 0 && count !== lastCount) {
         lastCount = count;
         hud.announce(String(count), { className: 'count' });
+        sound.play('count');
       }
       if (phaseTime >= INTRO_SECONDS) {
         phase = 'fight';
         phaseTime = 0;
         hud.announce(t('ko.fight'), { className: 'go' });
+        sound.play('go');
       }
     } else if (phase === 'fight') {
       updateShrink();
@@ -313,6 +326,7 @@ export function createKnockout({ stage, environment }) {
     if (phase === 'fight' || phase === 'roundEnd') {
       collideBalls();
       checkFalls();
+      if (phase === 'fight') warnAtEdge();
     }
 
     for (const b of balls.values()) render(b, dt);
@@ -337,10 +351,13 @@ export function createKnockout({ stage, environment }) {
 
     if (s >= SHRINK.start && !shrinkAnnounced) {
       shrinkAnnounced = true;
+      sound.play('shrink');
       hud.announce(t('ko.shrinking'), { className: 'small', color: '#ff3355' });
     }
     if (s >= SHRINK.collapseAt && !collapseAnnounced) {
       collapseAnnounced = true;
+      sound.play('collapse');
+      sound.tempo(FINALE_TEMPO);
       hud.announce(t('ko.collapse'), { className: 'small', color: '#ff3355' });
     }
   }
@@ -371,6 +388,7 @@ export function createKnockout({ stage, environment }) {
           burst(b, 40, 10);
           shake = Math.min(1, shake + 0.25);
         }
+        if (b.vy < -3) sound.play('land', { player: b.player, strength: -b.vy / 40 });
         b.vy = b.vy < -6 ? -b.vy * 0.3 : 0;
       }
     }
@@ -436,6 +454,7 @@ export function createKnockout({ stage, environment }) {
           sparks.emit(contact, new THREE.Color(b.player.color), count, relative);
           waves.spawn(contact, '#ffffff', 2 + relative * 0.15, 0.35);
           shake = Math.min(1, shake + relative * 0.05);
+          sound.play(a.dashTime > 0 || b.dashTime > 0 ? 'dashHit' : 'hit', { strength: relative / 30 });
         }
       }
     }
@@ -452,18 +471,40 @@ export function createKnockout({ stage, environment }) {
       fallen.push(b);
       burst(b, 60, 14);
       shake = Math.min(1, shake + 0.5);
-      if (phase !== 'fight') continue;
+      if (phase !== 'fight') {
+        sound.play('fall', { player: b.player });
+        continue;
+      }
       const attacker = b.lastHitBy !== null ? balls.get(b.lastHitBy) : null;
       if (attacker && attacker !== b) {
+        sound.play('knockout', { player: b.player });
+        const double = time - attacker.lastKnockout < DOUBLE_KO_SECONDS;
+        attacker.lastKnockout = time;
+        sound.play(double ? 'doubleKnockout' : 'point', { player: attacker.player });
         if (!suddenDeath) award(attacker, KO_POINTS);
         hud.log(t('ko.knockedOff', { attacker: attacker.player.name, victim: b.player.name }), attacker.player.color);
       } else {
+        sound.play('fall', { player: b.player });
         hud.log(t('ko.fell', { name: b.player.name }), b.player.color);
       }
     }
     if (phase === 'fight' && [...balls.values()].filter((b) => b.alive).length <= 1) {
       lastFallen = fallen;
       endRound();
+    }
+  }
+
+  // A ball rolling towards the edge beeps shortly before it would go over.
+  function warnAtEdge() {
+    if (scale <= 0) return;
+    for (const b of balls.values()) {
+      const speed = Math.hypot(b.vx, b.vz);
+      if (!b.alive || b.y > 0 || speed < 2 || time - b.lastEdge < EDGE_WARNING.pause) continue;
+      const x = b.x + (b.vx / speed) * EDGE_WARNING.ahead;
+      const z = b.z + (b.vz / speed) * EDGE_WARNING.ahead;
+      if (platform.shape.inside(x / scale, z / scale)) continue;
+      b.lastEdge = time;
+      sound.play('edge', { player: b.player });
     }
   }
 
